@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Воскресные тренировки</title>
+<style>
+:root{--bg:#eef1f4;--card:#fff;--ink:#14202b;--mute:#566573;--line:#d3dae0;--main:#0b6e5f;--note:#ffe08a;--noteink:#3b2c00}
+@media(prefers-color-scheme:dark){:root{--bg:#10181f;--card:#1a252e;--ink:#eef3f6;--mute:#a3b1bc;--line:#36444f;--main:#58c9b4;--note:#5a4510;--noteink:#ffeebc}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:520px;margin:auto;padding:24px 16px 48px}
+h1{font-size:19px;margin:0 0 16px}
+.card{background:var(--card);border-radius:14px;padding:20px;margin-bottom:16px}
+h2{font-size:28px;line-height:1.15;margin:0;letter-spacing:-.02em}
+.sub{color:var(--mute);margin:4px 0 0}
+.count{font-size:20px;font-weight:650;margin:20px 0 8px}
+.slots{display:grid;grid-template-columns:repeat(8,1fr);gap:6px}
+.slots i{aspect-ratio:1;border-radius:6px;border:2px solid var(--main)}
+.slots i.on{background:var(--main)}
+.note{background:var(--note);color:var(--noteink);border-radius:10px;padding:12px 14px;margin:16px 0 0;white-space:pre-line;overflow-wrap:anywhere}
+.me{margin:16px 0 0;font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+a.b,button{font:inherit;font-weight:600;min-height:46px;padding:10px 16px;border-radius:10px;border:1.5px solid var(--line);background:none;color:var(--ink);text-decoration:none;cursor:pointer}
+a.p{background:var(--main);border-color:var(--main);color:var(--card);flex-basis:100%;text-align:center}
+.row>:not(.p){flex:1;text-align:center;white-space:nowrap}
+label{display:block;font-weight:600;margin-bottom:6px}
+.f{display:flex;gap:8px}
+input{font:inherit;flex:1;min-width:0;padding:10px 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink)}
+:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+small{display:block;color:var(--mute);margin-top:8px;font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>Воскресные тренировки</h1>
+<div id="list" aria-live="polite"><p class="sub">Загружаю…</p></div>
+<form class="card" id="form">
+<label for="name">Моё имя</label>
+<div class="f"><input id="name" autocomplete="name" maxlength="80"><button>Проверить</button></div>
+<small>Напишите так же, как в таблице. Имя сохранится на этом устройстве.</small>
+</form>
+</main>
+<script>
+// Сюда вставить адрес веб-приложения Apps Script (заканчивается на /exec)
+const API_URL = '';
+const TZ = 'Europe/Tallinn';
+const list = document.getElementById('list'), input = document.getElementById('name');
+try { input.value = localStorage.getItem('name') || ''; } catch (e) {}
+
+// ID таблицы не хранится в коде: он приходит в личной ссылке, адрес-страницы#s=ID, и запоминается на устройстве
+let sheetId = (location.hash.match(/^#s=([\w-]{20,})$/) || [])[1] || '';
+try { if (sheetId) localStorage.setItem('sheet', sheetId); else sheetId = localStorage.getItem('sheet') || ''; } catch (e) {}
+const SHEET_URL = sheetId && 'https://docs.google.com/spreadsheets/d/' + sheetId + '/edit';
+const details = t => [...t.notes, SHEET_URL].filter(Boolean).join('\n');
+
+function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+const fmt = (ms, o) => new Intl.DateTimeFormat('ru', { timeZone: TZ, ...o }).format(ms);
+const utc = ms => new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, '');
+const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? b : c;
+
+function demo() {
+  const d = new Date(); d.setUTCDate(d.getUTCDate() + (7 - d.getUTCDay())); d.setUTCHours(13, 30, 0, 0);
+  const s = +d, w = 7 * 864e5, len = 75 * 6e4;
+  return [
+    { key: 'demo1', start: s, end: s + len, title: '', capacity: 16, taken: 13, waiting: 0, notes: ['Пример объявления: возьмите тёплую кофту и сменную обувь.'], me: null },
+    { key: 'demo2', start: s + w, end: s + w + len, title: '', capacity: 16, taken: 16, waiting: 3, notes: [], me: null }
+  ];
+}
+
+function ics(t) {
+  const esc = s => s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
+  // Строки ICS не длиннее 75 байт; кириллица занимает 2 байта, поэтому режем по 35 знаков
+  const fold = s => Array.from(s).reduce((a, ch) => { if (a[a.length - 1].length >= 35) a.push(' '); a[a.length - 1] += ch; return a; }, ['']).join('\r\n');
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//sunday-trainings//RU', 'BEGIN:VEVENT',
+    'UID:' + t.key + '@sunday-trainings', 'DTSTAMP:' + utc(Date.now()), 'DTSTART:' + utc(t.start), 'DTEND:' + utc(t.end),
+    'SUMMARY:' + esc('Тренировка ' + (t.title || '')).trim(), 'DESCRIPTION:' + esc(details(t)),
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Тренировка', 'TRIGGER:-PT2H', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
+}
+
+function card(t) {
+  const c = el('section', 'card');
+  c.append(el('h2', '', fmt(t.start, { day: 'numeric', month: 'long' })));
+  if (t.cancelled) { c.append(el('p', 'count', 'Тренировка отменена')); return c; }
+  const hm = { hour: '2-digit', minute: '2-digit' };
+  c.append(el('p', 'sub', fmt(t.start, { weekday: 'long' }) + ', ' + fmt(t.start, hm) + '–' + fmt(t.end, hm) + (t.title ? ' · ' + t.title : '')));
+  const free = t.capacity - t.taken;
+  let line = free > 0 ? plural(free, 'Свободно ', 'Свободны ', 'Свободно ') + free + ' ' + plural(free, 'место', 'места', 'мест') + ' из ' + t.capacity : 'Мест нет';
+  if (t.waiting) line += ', в очереди ' + t.waiting;
+  c.append(el('p', 'count', line));
+  const s = el('div', 'slots'); s.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < t.capacity; i++) s.append(el('i', i < t.taken ? 'on' : ''));
+  c.append(s);
+  t.notes.forEach(n => c.append(el('p', 'note', n)));
+  if (input.value.trim() && API_URL) c.append(el('p', 'me', !t.me ? 'Вас нет в списке' : t.me.list === 'main' ? 'Вы в основном составе' : 'Вы в очереди, номер ' + t.me.place));
+  const r = el('div', 'row');
+  if (SHEET_URL) {
+    const sign = el('a', 'b p', 'Записаться в таблице'); sign.href = SHEET_URL; sign.target = '_blank'; sign.rel = 'noopener';
+    r.append(sign);
+  }
+  const g = el('a', 'b', 'Google Calendar'); g.target = '_blank'; g.rel = 'noopener';
+  g.href = 'https://calendar.google.com/calendar/render?' + new URLSearchParams({ action: 'TEMPLATE', text: ('Тренировка ' + (t.title || '')).trim(), dates: utc(t.start) + '/' + utc(t.end), details: details(t) });
+  const a = el('a', 'b', 'Apple / .ics'); a.download = 'trenirovka.ics';
+  a.href = URL.createObjectURL(new Blob([ics(t)], { type: 'text/calendar' }));
+  r.append(g, a); c.append(r);
+  if (!SHEET_URL) c.append(el('small', '', 'Чтобы записаться, откройте таблицу или эту страницу по ссылке из чата группы.'));
+  c.append(el('small', '', 'Не сможете прийти? Зачеркните своё имя в таблице, не удаляйте его.'));
+  return c;
+}
+
+async function load() {
+  try {
+    let items;
+    if (!API_URL) items = demo();
+    else {
+      const res = await fetch(API_URL + '?name=' + encodeURIComponent(input.value.trim()));
+      const data = await res.json();
+      if (!data.ok) throw new Error('api');
+      items = data.trainings;
+    }
+    list.replaceChildren();
+    if (!API_URL) list.append(el('p', 'sub', 'Демо с примерными данными. Таблица ещё не подключена.'), el('br'));
+    if (!items.length) {
+      const c = el('section', 'card');
+      c.append(el('h2', '', 'Новых дат пока нет'), el('p', 'sub', 'Они появятся здесь, как только их добавят в таблицу.'));
+      list.append(c);
+    }
+    items.forEach(t => list.append(card(t)));
+  } catch (e) {
+    const p = el('p', 'card', 'Не удалось загрузить данные. Проверьте интернет и обновите страницу' + (SHEET_URL ? ' или откройте ' : '.'));
+    if (SHEET_URL) { const a = el('a', '', 'таблицу'); a.href = SHEET_URL; p.append(a, '.'); }
+    list.replaceChildren(p);
+  }
+}
+document.getElementById('form').addEventListener('submit', e => {
+  e.preventDefault();
+  try { localStorage.setItem('name', input.value.trim()); } catch (e) {}
+  load();
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+load();
+</script>
+</body>
+</html>
