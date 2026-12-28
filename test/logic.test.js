@@ -13,7 +13,7 @@ const tab=n=>({setName(x){tabs[x]=tabs[n];return tab(x)},setFrozenRows(){},clear
  getRange:(r,c,h,w)=>({setNumberFormat(){},setValues:v=>{A.equal(v.length,h);v.forEach((x,i)=>{A.equal(x.length,w);tabs[n][r-1+i]=x})}})});
 const book={getId:()=>'log',setSpreadsheetTimeZone(){},getSheets:()=>[tab('Sheet1')],insertSheet:n=>{tabs[n]=[];return tab(n)},getSheetByName:tab};
 const logRows=()=>tabs['Лог'].slice(1).map(r=>r.slice(1).map(x=>x.replace(/^'/,'')).join('|'));
-let sent=[],mailFail=false,quota=100; // письма участникам отдельно от писем админу
+let files=[],html='',sent=[],mailFail=false,quota=100; // письма участникам отдельно от писем админу
 // Firebase: токен 'g:ID' = вход через Google; db = содержимое Firestore
 let db={},cache={},dbFail=false,uuid=0;
 const reply=(c,b)=>({getResponseCode:()=>c,getContentText:()=>JSON.stringify(b)});
@@ -24,12 +24,12 @@ const web=(url,o)=>{if(url.includes('accounts:lookup')){const [p,id]=JSON.parse(
 const post=(token,action,x)=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({token,action,...x})}}));
 const ctx={console,UrlFetchApp:{fetch:web},ScriptApp:{getOAuthToken:()=>'t'},JSON,Date:D,Math,String,
  SpreadsheetApp:{openById:id=>{if(id!=='log')return{getSheets:()=>[sheet]};if(logFail)throw new Error('log');return book},create:()=>{books++;tabs={Sheet1:[]};return book},flush(){}},
- CacheService:{getScriptCache:()=>({get:k=>k.startsWith('join_')?cache[k]||null:null,put:(k,v)=>cache[k]=v,remove(){}})},
+ CacheService:{getScriptCache:()=>({get:k=>/^(join|invite)_/.test(k)?cache[k]||null:null,put:(k,v)=>cache[k]=v,remove(){}})},
  LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
  PropertiesService:{getScriptProperties:()=>({getProperty:k=>k in props?props[k]:null,setProperty:(k,v)=>props[k]=v,getKeys:()=>Object.keys(props),deleteProperty:k=>{delete props[k]}})},
- MailApp:{getRemainingDailyQuota:()=>quota,sendEmail:(a,s,b)=>{if(mailFail)throw new Error('mail');if(a==='x')mails.push(b);else sent.push(a+'|'+s+'|'+b)}},Session:{getEffectiveUser:()=>({getEmail:()=>'x'})},
+ MailApp:{getRemainingDailyQuota:()=>quota,sendEmail:(a,s,b,o)=>{files=o&&o.attachments||[];html=o&&o.htmlBody||'';if(mailFail)throw new Error('mail');if(a==='x')mails.push(b);else sent.push(a+'|'+s+'|'+b)}},Session:{getEffectiveUser:()=>({getEmail:()=>'x'})},
  ContentService:{MimeType:{},createTextOutput:t=>({setMimeType:()=>t})},
- Utilities:{formatDate:d=>new Date(+d+2*36e5).toISOString().slice(11,16),getUuid:()=>(++uuid+'').padStart(32,'0'),parseDate:s=>{const m=s.match(/\d+/g).map(Number);return new Date(Date.UTC(m[2],m[1]-1,m[0],m[3]-2,m[4]))}}};
+ Utilities:{newBlob:(text,type,name)=>({text,type,name}),formatDate:d=>new Date(+d+2*36e5).toISOString().slice(11,16),getUuid:()=>(++uuid+'').padStart(32,'0'),parseDate:s=>{const m=s.match(/\d+/g).map(Number);return new Date(Date.UTC(m[2],m[1]-1,m[0],m[3]-2,m[4]))}}};
 vm.createContext(ctx);vm.runInContext(fs.readFileSync(require('path').join(__dirname,'../apps-script/Code.gs'),'utf8'),ctx);
 const HEAD=' P 27.12.2026 15:30-17:30 "HO-HO-HO! WOD" Pidulik TRENN';
 const X=i=>struck.add((3+i)+',2');
@@ -211,4 +211,14 @@ err(last,'too_many_changes');A.equal(at(12),'Anna');A.equal(at(13),'');
 // sheet edited by hand between reading and writing -> nothing overwritten
 make(5);on();post('g:1','join',{name:'Anna',code:'test_code'});{const f=ctx.unchanged_;ctx.unchanged_=(r,t)=>{grid[3+6][2]='Hand';return f(r,t)};
 err(post('g:1','signup',{key:D1,names:['Anna']}),'busy');ctx.unchanged_=f;}A.equal(at(6),'Hand');A.equal(at(7),'');
+// calendar invitation by email: only on request, to the person's own address, readable as a calendar file
+make(2);on();cache={};post('g:1','join',{name:'Anna',code:'test_code'});sent=[];
+A.equal(post('g:1','calendar',{key:D1,lang:'ru'}).ok,true);A.equal(sent.length,1);A(sent[0].startsWith('u1@example.com|WERUN: Тренировка'));A.equal(files[0].type,'text/calendar; charset=utf-8; method=PUBLISH');
+{const raw=files[0].text;A(raw.split('\r\n').every(l=>Buffer.byteLength(l)<=75));const x=raw.replace(/\r\n /g,'').split('\r\n');
+for(const l of ['METHOD:PUBLISH','UID:27.12.2026@sunday-trainings','DTSTART:20261227T133000Z','DTEND:20261227T153000Z'])A(x.includes(l),l);
+A(!/ORGANIZER|ATTENDEE|mailto/.test(x.join('\n')));A(html.includes('&quot;HO-HO-HO! WOD&quot;')&&!html.includes('docs.google.com'));A(!raw.includes('docs.google.com'));A(!sent[0].includes('docs.google.com'))}
+A.equal(post('g:1','me').trainings[0].mine.length,0); // the email signs nobody up
+err(post('g:1','calendar',{key:'01.01.2020'}),'closed');err(post('g:9','calendar',{key:D1}),'not_member');
+quota=20;err(post('g:1','calendar',{key:D1}),'mail_limit');quota=100;
+for(let i=0;i<9;i++)A.equal(post('g:1','calendar',{key:D1}).ok,true);err(post('g:1','calendar',{key:D1}),'mail_limit');A.equal(sent.length,10);
 console.log('OK');

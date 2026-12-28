@@ -176,16 +176,15 @@ try { input.value = localStorage.getItem('name') || ''; } catch (e) {}
 let sheetId = (location.hash.match(/^#s=([\w-]{20,})$/) || [])[1] || '';
 try { if (sheetId) localStorage.setItem('sheet', sheetId); else sheetId = localStorage.getItem('sheet') || ''; } catch (e) {}
 const SHEET_URL = sheetId && 'https://docs.google.com/spreadsheets/d/' + sheetId + '/edit';
-const details = t => [...t.notes, SHEET_URL].filter(Boolean).join('\n');
 
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
 const fmt = (ms, o) => new Intl.DateTimeFormat(L.locale, { timeZone: TZ, ...o }).format(ms);
-const utc = ms => new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, '');
 const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? b : c;
 
 const TEXT = {
   et: {
     locale: 'et',
+    toCalendar: 'Saada kalendri jaoks e-kiri', sending: 'Saadan…', mailSent: m => 'Kiri saadeti aadressile ' + m + '. Ava kiri ja lisa treening kalendrisse.',
     noTraining: 'Trenni ei toimu', offText: 'Tekst tabelis',
     mails: 'Kirjad', notify: 'Sain ootelistist koha', news: 'Uued kuupäevad ja muudatused',
     gone: 'Loobusid', icon: 'Minu ikoon', useInitials: 'Initsiaalid', usePhoto: 'Google’i foto', iconHint: 'Seda näevad ainult sisselogitud osalejad.',
@@ -201,7 +200,7 @@ const TEXT = {
     pMain: 'põhinimekirjas', pWait: n => 'ootelistis, koht ' + n, wouldMain: 'saab koha', wouldWait: n => 'läheb ootelisti, koht ' + n, byHand: 'Lisatud otse tabelis, tühista seal.',
     people: 'Minu inimesed', peopleHint: 'Lisa pereliikmed või kaaslased, keda soovid registreerida.', newPerson: 'Lisa nimi', add: 'Lisa', remove: 'Eemalda', rename: 'Salvesta',
     invite: 'Kopeeri kutse link', copied: 'Link kopeeritud', inviteHint: 'Lingi saaja saab liituda ilma koodita. Jaga seda ainult oma grupi inimestega.',
-    errors: { bad_text: 'Kirjuta tekst, kuni 60 märki.', not_admin: 'Seda saab teha ainult administraator.', no_sample: 'Tabelis pole sobivat näidisveergu.', bad_date: n => 'Kontrolli kuupäeva ja kellaaega' + (n ? ': ' + n : '') + '.', date_exists: n => 'See kuupäev on juba olemas: ' + n + '.', too_many_changes: 'Selle treeningu jaoks on liiga palju muudatusi. Kirjuta korraldajale.', auth: 'Logi uuesti sisse.', bad_code: 'Kood või kutse ei sobi.', bad_name: 'Nimes võivad olla ainult tähed, tühikud, punkt ja sidekriips.', too_many_tries: 'Liiga palju katseid. Proovi tunni aja pärast uuesti.',
+    errors: { mail_limit: 'Praegu rohkem kirju saata ei saa. Proovi homme uuesti.', no_email: 'Sinu Google’i kontol pole kinnitatud e-posti aadressi.', bad_text: 'Kirjuta tekst, kuni 60 märki.', not_admin: 'Seda saab teha ainult administraator.', no_sample: 'Tabelis pole sobivat näidisveergu.', bad_date: n => 'Kontrolli kuupäeva ja kellaaega' + (n ? ': ' + n : '') + '.', date_exists: n => 'See kuupäev on juba olemas: ' + n + '.', too_many_changes: 'Selle treeningu jaoks on liiga palju muudatusi. Kirjuta korraldajale.', auth: 'Logi uuesti sisse.', bad_code: 'Kood või kutse ei sobi.', bad_name: 'Nimes võivad olla ainult tähed, tühikud, punkt ja sidekriips.', too_many_tries: 'Liiga palju katseid. Proovi tunni aja pärast uuesti.',
       name_taken: n => 'Nimi „' + n + '“ on juba nimekirjas. Täpsusta nime, näiteks lisa perekonnanime algustäht.', too_many: 'Ühe konto kohta saab olla kuni 6 inimest.', busy: 'Tabelit muudeti samal ajal. Proovi uuesti.',
       full: 'Tabelis pole enam vabu ridu.', closed: 'Sellele treeningule ei saa enam registreeruda ega registreeringut muuta.', signup_off: 'Lehe kaudu registreerumine on välja lülitatud.', not_yours: 'Selle nime saab tühistada ainult tabelis.', error: 'Midagi läks valesti. Proovi uuesti.' }, heading: 'Pühapäevased treeningud', loading: 'Laadin…',
     myName: 'Minu nimi', check: 'Kontrolli',
@@ -217,6 +216,7 @@ const TEXT = {
   },
   ru: {
     locale: 'ru',
+    toCalendar: 'Прислать в календарь', sending: 'Отправляю…', mailSent: m => 'Письмо отправлено на ' + m + '. Откройте письмо и добавьте тренировку в календарь.',
     noTraining: 'Тренировки не будет', offText: 'Текст в таблице',
     mails: 'Письма', notify: 'Мне досталось место из очереди', news: 'Новые даты и изменения',
     gone: 'Отменили', icon: 'Мой значок', useInitials: 'Инициалы', usePhoto: 'Фото Google', iconHint: 'Его видят только вошедшие участники.',
@@ -232,7 +232,7 @@ const TEXT = {
     pMain: 'в основном составе', pWait: n => 'в очереди, номер ' + n, wouldMain: 'место есть', wouldWait: n => 'попадёт в очередь, номер ' + n, byHand: 'Запись сделана в таблице, отмените её там.',
     people: 'Мои люди', peopleHint: 'Добавьте родных или друзей, которых хотите записывать.', newPerson: 'Добавить имя', add: 'Добавить', remove: 'Убрать', rename: 'Сохранить',
     invite: 'Скопировать приглашение', copied: 'Ссылка скопирована', inviteHint: 'По этой ссылке можно войти без кода. Отправляйте её только своим.',
-    errors: { bad_text: 'Напишите текст, до 60 знаков.', not_admin: 'Это может делать только админ.', no_sample: 'В таблице нет подходящей колонки-образца.', bad_date: n => 'Проверьте дату и время' + (n ? ': ' + n : '') + '.', date_exists: n => 'Такая дата уже есть: ' + n + '.', too_many_changes: 'Слишком много изменений для этой тренировки. Напишите организатору.', auth: 'Войдите ещё раз.', bad_code: 'Код или приглашение не подходит.', bad_name: 'В имени могут быть только буквы, пробелы, точка и дефис.', too_many_tries: 'Слишком много попыток. Попробуйте через час.',
+    errors: { mail_limit: 'Сейчас больше писем отправить нельзя. Попробуйте завтра.', no_email: 'У вашего аккаунта Google нет подтверждённой почты.', bad_text: 'Напишите текст, до 60 знаков.', not_admin: 'Это может делать только админ.', no_sample: 'В таблице нет подходящей колонки-образца.', bad_date: n => 'Проверьте дату и время' + (n ? ': ' + n : '') + '.', date_exists: n => 'Такая дата уже есть: ' + n + '.', too_many_changes: 'Слишком много изменений для этой тренировки. Напишите организатору.', auth: 'Войдите ещё раз.', bad_code: 'Код или приглашение не подходит.', bad_name: 'В имени могут быть только буквы, пробелы, точка и дефис.', too_many_tries: 'Слишком много попыток. Попробуйте через час.',
       name_taken: n => 'Имя «' + n + '» уже есть в списке. Уточните его, например добавьте первую букву фамилии.', too_many: 'На один аккаунт можно записать до 6 человек.', busy: 'Таблицу меняли в этот же момент. Попробуйте ещё раз.',
       full: 'В таблице закончились строки.', closed: 'На эту тренировку уже нельзя записаться или изменить запись.', signup_off: 'Запись через страницу выключена.', not_yours: 'Это имя можно отменить только в таблице.', error: 'Что-то пошло не так. Попробуйте ещё раз.' }, heading: 'Воскресные тренировки', loading: 'Загружаю…',
     myName: 'Моё имя', check: 'Проверить',
@@ -249,6 +249,7 @@ const TEXT = {
   },
   en: {
     locale: 'en-GB',
+    toCalendar: 'Email me the calendar event', sending: 'Sending…', mailSent: m => 'The email was sent to ' + m + '. Open the email and add the training to your calendar.',
     noTraining: 'No training', offText: 'Text in the sheet',
     mails: 'Emails', notify: 'I got a place from the waiting list', news: 'New dates and changes',
     gone: 'Cancelled', icon: 'My icon', useInitials: 'Initials', usePhoto: 'Google photo', iconHint: 'Only signed-in members can see it.',
@@ -264,7 +265,7 @@ const TEXT = {
     pMain: 'on the main list', pWait: n => 'number ' + n + ' on the waiting list', wouldMain: 'gets a place', wouldWait: n => 'joins the waiting list as number ' + n, byHand: 'Added directly in the sheet, cancel it there.',
     people: 'My people', peopleHint: 'Add family or friends you want to sign up.', newPerson: 'Add a name', add: 'Add', remove: 'Remove', rename: 'Save',
     invite: 'Copy invitation link', copied: 'Link copied', inviteHint: 'Anyone with this link can join without the code. Share it only with your group.',
-    errors: { bad_text: 'Enter a text of up to 60 characters.', not_admin: 'Only the admin can do this.', no_sample: 'The sheet has no suitable column to copy.', bad_date: n => 'Check the date and time' + (n ? ': ' + n : '') + '.', date_exists: n => 'This date already exists: ' + n + '.', too_many_changes: 'Too many changes for this training. Message the organiser.', auth: 'Please sign in again.', bad_code: 'The code or invitation is not valid.', bad_name: 'A name can contain only letters, spaces, full stops and hyphens.', too_many_tries: 'Too many attempts. Try again in an hour.',
+    errors: { mail_limit: 'No more emails can be sent right now. Try again tomorrow.', no_email: 'Your Google account has no verified email address.', bad_text: 'Enter a text of up to 60 characters.', not_admin: 'Only the admin can do this.', no_sample: 'The sheet has no suitable column to copy.', bad_date: n => 'Check the date and time' + (n ? ': ' + n : '') + '.', date_exists: n => 'This date already exists: ' + n + '.', too_many_changes: 'Too many changes for this training. Message the organiser.', auth: 'Please sign in again.', bad_code: 'The code or invitation is not valid.', bad_name: 'A name can contain only letters, spaces, full stops and hyphens.', too_many_tries: 'Too many attempts. Try again in an hour.',
       name_taken: n => 'The name “' + n + '” is already on the list. Make it more specific, for example add a surname initial.', too_many: 'One account can sign up at most 6 people.', busy: 'The sheet was changed at the same moment. Try again.',
       full: 'The sheet has run out of rows.', closed: 'You can no longer sign up for this training or change a sign-up.', signup_off: 'Sign-up through this page is turned off.', not_yours: 'This name can only be cancelled in the sheet.', error: 'Something went wrong. Try again.' }, heading: 'Sunday trainings', loading: 'Loading…',
     myName: 'My name', check: 'Check',
@@ -295,19 +296,6 @@ function demo() {
   ];
 }
 
-const summary = t => (L.training + ' ' + (t.title || '')).trim();
-
-function ics(t) {
-  const esc = s => s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
-  // Строки ICS не длиннее 75 байт; кириллица занимает 2 байта, поэтому режем по 35 знаков
-  const fold = s => Array.from(s).reduce((a, ch) => { if (a[a.length - 1].length >= 35) a.push(' '); a[a.length - 1] += ch; return a; }, ['']).join('\r\n');
-  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//sunday-trainings//RU', 'BEGIN:VEVENT',
-    'UID:' + t.key + '@sunday-trainings', 'DTSTAMP:' + utc(Date.now()), 'DTSTART:' + utc(t.start), 'DTEND:' + utc(t.end),
-    'SUMMARY:' + esc(summary(t)), 'DESCRIPTION:' + esc(details(t)),
-    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + L.training, 'TRIGGER:-PT2H', 'END:VALARM',
-    'END:VEVENT', 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
-}
-
 function card(t) {
   const c = el('section', 'card');
   c.append(el('h2', '', fmt(t.start, { day: 'numeric', month: 'long' })));
@@ -328,11 +316,15 @@ function card(t) {
     const sign = el('a', 'b p', L.signUp); sign.href = SHEET_URL; sign.target = '_blank'; sign.rel = 'noopener';
     r.append(sign);
   }
-  const g = el('a', 'b', 'Google Calendar'); g.target = '_blank'; g.rel = 'noopener';
-  g.href = 'https://calendar.google.com/calendar/render?' + new URLSearchParams({ action: 'TEMPLATE', text: summary(t), dates: utc(t.start) + '/' + utc(t.end), details: details(t) });
-  const a = el('a', 'b', 'Apple / .ics'); a.download = 'trenirovka.ics';
-  a.href = URL.createObjectURL(new Blob([ics(t)], { type: 'text/calendar' }));
-  r.append(g, a); c.append(r);
+  if (member()) {
+    const at = t.key + '/mail';
+    r.append(button(busy === at ? L.sending : L.toCalendar, async () => { if (await act(at, 'calendar', { key: t.key })) { mailed.add(t.key); render(); } }));
+  }
+  if (r.children.length) c.append(r);
+  if (member()) {
+    if (mailed.has(t.key)) c.append(el('p', 'me', L.mailSent(auth.currentUser().email || '')));
+    showProblem(t.key + '/mail', c);
+  }
   if (!SHEET_URL && !canSignUp() && !FIREBASE) c.append(el('small', '', L.noSheet));
   if (!webSignup) c.append(el('small', '', L.cantCome));
   return c;
@@ -342,6 +334,7 @@ function card(t) {
 
 let auth = null;             // модуль Firebase после загрузки
 let session = null;          // ответ сервера вошедшему: { member, profile, signup }
+const mailed = new Set();    // даты, для которых письмо с событием уже отправлено
 let signedIn = false, busy = '', authFailed = false; // busy = где идёт запрос
 let webSignup = false;       // включена ли запись через страницу
 let problem = null;          // { at: где показать, text: () => текст на текущем языке }

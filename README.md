@@ -10,7 +10,7 @@ Sheet: `WERUN SUNDAY TRAININGS`. This repository is public, so it contains neith
 |---|---|
 | Page: dates, free places, waiting list, announcements, "my place" | done, not connected to the sheet |
 | Page in Estonian, Russian and English | done |
-| Calendar: Google Calendar link and .ics file | done |
+| Calendar: an emailed event on request, which the mail app offers to add to the calendar | done |
 | Emails to the admin about changes | done, not running yet |
 | Sign-up through the page: Google login, several people per account, cancelling one by one | done, off, not connected to Firebase |
 | Change log and overview for the admin | done, not running yet |
@@ -95,7 +95,8 @@ This is the most important part, and it must not be broken.
 - Each square on a training shows initials, or the member's Google photo if they chose it in their profile: green for the main list, yellow for the waiting list, crossed out for cancelled. The photo appears only on a member's own sign-up made through the page.
 - When a place becomes free, the person who moves from the waiting list to the main list gets an email in their language: at once if someone cancelled on the page, within about 5 minutes if a name was struck through in the sheet. It works for sign-ups made through the page.
 - Members also get an email about new dates; people signed up for a date get one when it is cancelled, back on, moved to another time or has a new announcement. Everything goes into one email, sent about 5–10 minutes after the last edit of the sheet.
-- Both kinds of email can be turned off in the profile. The emails come from the script owner's Gmail address; Google limits how many can be sent per day.
+- The calendar button emails the signed-in person an event (`.ics`, `METHOD:PUBLISH`) for one training. It has no organizer or attendees, so nobody receives "going / not going" replies. It does not sign them up. At most 10 per account in 6 hours, and none when fewer than about 20 emails are left for the day.
+- The first two kinds of email can be turned off in the profile. The emails come from the script owner's Gmail address; Google limits how many can be sent per day.
 - The Profile button opens the page where members change their name and manage their people.
 - Cancelling strikes through one name. Only names signed up through the page by the same account can be cancelled there; the rest are cancelled in the sheet.
 - One account can use at most 12 rows per training, including cancelled ones, so that nobody fills up the sheet.

@@ -81,6 +81,7 @@ function doPost(e) {
       if (req.action === 'profile') user = saveProfile_(who, user, req);
       else if (req.action === 'signup') signup_(uid, user, req);
       else if (req.action === 'cancel') cancel_(uid, req);
+      else if (req.action === 'calendar') sendInvite_(who, req);
       else if (req.action === 'dates') {
         if (!isAdmin_(who)) fail_('not_admin');
         addDates_(req);
@@ -336,6 +337,59 @@ function mailPromoted_(t, uid, names) {
 }
 
 /* ---------- Письма о новых датах и изменениях ---------- */
+
+/* ---------- Письмо с событием: почта предлагает добавить тренировку в календарь ---------- */
+
+var INVITE = {
+  et: { title: 'Treening', body: 'Treeningu kalendrisse lisamiseks ava manus training.ics või kasuta linki.', link: 'Lisa Google Calendarisse', cant: 'See kiri ei registreeri sind treeningule. Registreerimine ja tühistamine:' },
+  ru: { title: 'Тренировка', body: 'Чтобы добавить тренировку в календарь, откройте вложение training.ics или нажмите на ссылку.', link: 'Добавить в Google Calendar', cant: 'Это письмо не записывает на тренировку. Запись и отмена:' },
+  en: { title: 'Training', body: 'To add the training to your calendar, open the attachment training.ics or use the link.', link: 'Add to Google Calendar', cant: 'This email does not sign you up for the training. Sign up or cancel here:' }
+};
+var MAX_INVITES = 10;    // писем на аккаунт за 6 часов
+var MAIL_RESERVE = 20;   // остаток дневного лимита Google для писем об очереди и отменах
+
+function sendInvite_(who, req) {
+  if (!who.email) fail_('no_email');
+  var t = readTrainings_().filter(function (x) { return x.key === req.key; })[0];
+  if (!t || t.cancelled || t.start <= Date.now()) fail_('closed');
+  var cache = CacheService.getScriptCache(), sent = Number(cache.get('invite_' + who.uid) || 0);
+  if (sent >= MAX_INVITES || MailApp.getRemainingDailyQuota() <= MAIL_RESERVE) fail_('mail_limit');
+  cache.put('invite_' + who.uid, String(sent + 1), 21600);
+  var m = INVITE.hasOwnProperty(req.lang) ? INVITE[req.lang] : INVITE.en;
+  var title = 'WERUN: ' + m.title + (t.title ? ' ' + hideLinks_(t.title) : '');
+  var notes = t.notes.map(hideLinks_).filter(String).concat(APP_URL).join('\n');
+  var link = 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(title) +
+    '&dates=' + utc_(t.start) + '/' + utc_(t.end) + '&details=' + encodeURIComponent(notes);
+  MailApp.sendEmail(who.email, title + ', ' + t.key,
+    t.key + ', ' + hours_(t) + '\n\n' + m.body + '\n\n' + m.link + ':\n' + link + '\n\n' + m.cant + '\n' + APP_URL,
+    { name: 'WERUN PRANTS TEAM',
+      htmlBody: '<p><b>' + html_(title) + '</b><br>' + t.key + ', ' + hours_(t) + '</p><p>' + m.body + '</p><p><a href="' + html_(link) +
+        '" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#0b705f;color:#fff;text-decoration:none">' + m.link + '</a></p><p>' +
+        m.cant + ' <a href="' + APP_URL + '">' + APP_URL + '</a></p>',
+      attachments: [Utilities.newBlob(ics_(t, title, notes), 'text/calendar; charset=utf-8; method=PUBLISH', 'training.ics')] });
+}
+
+function html_(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function utc_(ms) { return new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, ''); }
+
+// METHOD:PUBLISH без организатора и участников: в событии нет адреса админа, и ответы «приду / не приду» никому не уходят.
+// UID у даты постоянный, а SEQUENCE растёт: повторное письмо обновляет событие, а не создаёт второе.
+function ics_(t, title, notes) {
+  var esc = function (s) { return s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1'); };
+  // Строки не длиннее 75 байт; кириллица занимает 2 байта, поэтому режем по 35 знаков
+  var fold = function (s) {
+    return Array.from(s).reduce(function (a, ch) {
+      if (a[a.length - 1].length >= 35) a.push(' ');
+      a[a.length - 1] += ch;
+      return a;
+    }, ['']).join('\r\n');
+  };
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//sunday-trainings//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'BEGIN:VEVENT',
+    'UID:' + t.key + '@sunday-trainings', 'SEQUENCE:' + Math.floor(Date.now() / 60000), 'DTSTAMP:' + utc_(Date.now()),
+    'DTSTART:' + utc_(t.start), 'DTEND:' + utc_(t.end), 'SUMMARY:' + esc(title), 'DESCRIPTION:' + esc(notes),
+    'STATUS:CONFIRMED', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + esc(title), 'TRIGGER:-PT2H', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
+}
 
 function hours_(t) {
   return Utilities.formatDate(new Date(t.start), TZ, 'HH:mm') + '–' + Utilities.formatDate(new Date(t.end), TZ, 'HH:mm');
