@@ -316,7 +316,9 @@ function field(id, text, max) {
 }
 const initials = name => name.split(/[\s-]+/).filter(Boolean).slice(0, 2).map(w => Array.from(w)[0]).join('').toUpperCase();
 function photo(url) {
-  const i = el('img'); i.alt = ''; i.referrerPolicy = 'no-referrer'; i.onerror = () => i.remove(); i.src = url; // не загрузилось - видны инициалы
+  const i = el('img'); i.alt = ''; i.referrerPolicy = 'no-referrer'; i.onerror = () => i.remove(); // не загрузилось - остаются инициалы
+  i.onload = () => { if (i.parentNode) i.parentNode.replaceChildren(i); }; // загрузилось - буквы убираем: фото бывает прозрачным
+  i.src = url;
   return i;
 }
 // Имя с кружком из инициалов или фото

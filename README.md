@@ -177,7 +177,7 @@ node test/month.test.js
 5. In the Apps Script editor, add the properties from the table above, run the `setup` function and grant access. It creates a 5-minute timer; running it again does not create duplicates.
 6. Deploy → New deployment → Web app. Execute as: **Me**. Who has access: **Anyone**. Copy the `/exec` address.
 
-After changes: `clasp push`, then Manage deployments → Edit → New version. The address stays the same. The timer picks up new code immediately, but `/exec` only does so after a new version.
+After changes: `clasp push`, then `clasp update-deployment <deployment ID>` (the ID is the part of the `/exec` address between `/s/` and `/exec`), or in the editor Manage deployments → Edit → New version. The address stays the same. The timer picks up new code immediately, but `/exec` only does so after a new version.
 
 ### Firebase
 
