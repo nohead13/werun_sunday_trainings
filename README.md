@@ -12,6 +12,8 @@ Sheet: `WERUN SUNDAY TRAININGS`. This repository is public, so it contains neith
 | Page in Estonian, Russian and English | done |
 | Calendar: Google Calendar link and .ics file | done |
 | Emails to the admin about changes | done, not running yet |
+| Sign-up through the page: Google login, several people per account, cancelling one by one | done, off, not connected to Firebase |
+| Change log and overview for the admin | done, not running yet |
 | Automatic sign-up for the admin, behind a flag | done, off |
 | Push notifications for everyone | not started |
 | Calendar subscription | not started |
@@ -24,6 +26,7 @@ The tests check the logic against a simulated sheet. The script has not been run
 index.html                   the page, a single file with no build step; for GitHub Pages
 apps-script/Code.gs          sheet reading, API, emails, automatic sign-up
 apps-script/appsscript.json  Apps Script project settings
+test/page.test.js            checks that the page texts are complete in all languages
 test/logic.test.js           logic tests, Node.js with no dependencies
 ```
 
@@ -33,6 +36,7 @@ How it fits together:
 Google Sheet <--> Apps Script --> doGet: JSON --> index.html
                        |
                        +-- tick every 5 minutes --> emails to the admin
+                                                --> change log (private sheet)
                                                 --> automatic sign-up (if enabled)
 ```
 
@@ -74,9 +78,23 @@ This is the most important part, and it must not be broken.
 ```
 
 - `start` and `end` are Unix milliseconds. Past trainings are not returned.
-- `me` is `null` if no name was given or there is no active sign-up; `list` is `main` or `wait`.
+- `me` is always `null` while `FEATURE_WEB_SIGNUP` is on, so that nobody can check other people's names; otherwise it is `null` if no name was given or there is no active sign-up; `list` is `main` or `wait`.
+- `signup` next to `ok` says whether sign-up through the page is on.
 - On error the response is `{"ok": false}`.
-- The API does not return participants' names. It must stay that way: the page is open to everyone.
+- This public API does not return participants' names. It must stay that way: the page is open to everyone.
+
+`POST <address>/exec` is for signed-in users. The body is JSON: `token` (Firebase ID token), `action` and its fields. Actions: `me`, `join` (`name`, `code` or `ref`), `profile` (`name`, `people`), `signup` (`key`, `names`), `cancel` (`key`, `name`). The response has the user's profile and the trainings; `mine` lists only that user's own people. Errors: `{"ok": false, "error": "<code>", "name": "..."}`.
+
+## Sign-up through the page
+
+- Viewing needs no login. Signing up needs a Google login, a name, and either the group code or another member's invitation link (`#ref=...`).
+- One account can sign up to 6 people, including its owner. Each gets a separate row and place.
+- Cancelling strikes through one name. Only names signed up through the page by the same account can be cancelled there; the rest are cancelled in the sheet.
+- One account can use at most 12 rows per training, including cancelled ones, so that nobody fills up the sheet.
+- A name that is already active on that date is refused, so that two people are not confused.
+- The page never writes to the sheet or the database itself: the script checks the login and does it. All of this is off until `FEATURE_WEB_SIGNUP` is `true`.
+
+Get the organiser's consent before turning it on.
 
 ## Script settings
 
@@ -85,10 +103,23 @@ Project Settings → Script Properties:
 | Property | Value |
 |---|---|
 | `SPREADSHEET_ID` | sheet ID, required; the part of its address between `/d/` and `/edit` |
+| `FEATURE_WEB_SIGNUP` | `true` turns on sign-up through the page, anything else turns it off |
+| `GROUP_CODE` | group code for joining; if empty, only invitations work |
+| `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY` | from the Firebase project settings |
 | `ADMIN_NAME` | the name the admin signs up with; automatic sign-up does not work without it |
 | `ADMIN_ALIASES` | other spellings of the name, comma-separated, optional |
 | `FEATURE_AUTO_REGISTER` | `true` turns automatic sign-up on, anything else turns it off |
-| `STATE` | internal, maintained by the script; do not edit by hand |
+| `LOG_SPREADSHEET_ID` | the change log file; the script creates it and fills this in |
+| `STATE`, `LIST_<date>` | internal, maintained by the script; do not edit by hand |
+
+## Change log
+
+On its first run the script creates a separate private spreadsheet, `Тренировки: лог изменений`, in the admin's Google Drive. It has two tabs:
+
+- `Обзор` (overview): one line per training with the number of people signed up, for example `14/16`, or `16/16 +3` with a waiting list.
+- `Лог` (log): newest first; sign-ups, cancellations, erased names, cancelled trainings and announcements, with the count after the change.
+
+The time is when the script noticed the change, up to about 5 minutes late. Several changes noticed in one run show the same final count. The script cannot see who made a change, and it misses anything done and undone between two runs. The log contains participants' names, so do not share it publicly.
 
 ## Automatic sign-up
 
@@ -110,6 +141,7 @@ You need VS Code and Node.js.
 
 ```
 node test/logic.test.js
+node test/page.test.js
 ```
 
 `index.html` opens directly in a browser. While `API_URL` is empty, the page shows a demo.
@@ -138,6 +170,17 @@ node test/logic.test.js
 
 After changes: `clasp push`, then Manage deployments → Edit → New version. The address stays the same. The timer picks up new code immediately, but `/exec` only does so after a new version.
 
+### Firebase
+
+The free Spark plan is enough. Use the same Google account that owns the script.
+
+1. Create a project at console.firebase.google.com and add a Web app. Copy its config into `FIREBASE` in `index.html`; these values are not secret.
+2. Authentication → Sign-in method → turn on Google. Settings → Authorized domains → add the GitHub Pages domain.
+3. Create a Firestore database, Standard edition, in an EU region, in production mode. Keep the rules closed (`allow read, write: if false;`): only the script uses the database.
+4. Add `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY` and `GROUP_CODE` to Script Properties.
+
+To block someone, disable their account in Authentication → Users, and delete the `refs/<token>` document of their invitation link in Firestore (`ref` in `users/<their ID>`); otherwise the link keeps working.
+
 ### Page
 
 The texts are in the `TEXT` object in `index.html`. The page picks Estonian, Russian or English from the browser settings, falls back to English, and remembers a manual choice. Training titles and announcements are shown as written in the sheet.
@@ -150,7 +193,9 @@ The texts are in the `TEXT` object in `index.html`. The page picks Estonian, Rus
 
 - Do not commit `.clasprc.json`: it contains access to a Google account. It is already in `.gitignore`, as is `.clasp.json`.
 - Do not put the sheet's ID or link in code, the README, tests or commits. Do not publish the `#s=` link: if anyone with the link can edit the sheet, it gives that ability to everyone who receives it.
-- The API returns announcement texts to everyone. If one contains a link to the sheet, that link becomes public.
+- The API returns announcement texts to everyone. Google Docs, Sheets and Drive links are cut out of them.
+- Do not put the group code in the repository. Anyone who has the code or an invitation link can join.
+- Firestore holds participants' names and Google user IDs. Keep its rules closed.
 - `doGet` must not write anything: anyone can call it.
 
 ## Next steps
@@ -162,6 +207,7 @@ The texts are in the `TEXT` object in `index.html`. The page picks Estonian, Rus
 
 ## Known limitations
 
+- Google blocks its login inside some chat apps' built-in browsers; the page has to be opened in Safari or Chrome.
 - Names are compared ignoring case, extra spaces and the ё/е difference. `Asmik` and `Асмик` are treated as different people.
 - A partly struck-through name counts as active.
 - Two people can write to the sheet at the same time. Re-checking before writing greatly reduces the risk but does not remove it completely.

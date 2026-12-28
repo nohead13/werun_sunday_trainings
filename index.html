@@ -6,8 +6,8 @@
 <meta name="robots" content="noindex">
 <title>Воскресные тренировки</title>
 <style>
-:root{--bg:#eef1f4;--card:#fff;--ink:#14202b;--mute:#566573;--line:#d3dae0;--main:#0b6e5f;--note:#ffe08a;--noteink:#3b2c00}
-@media(prefers-color-scheme:dark){:root{--bg:#10181f;--card:#1a252e;--ink:#eef3f6;--mute:#a3b1bc;--line:#36444f;--main:#58c9b4;--note:#5a4510;--noteink:#ffeebc}}
+:root{--bg:#eef1f4;--card:#fff;--ink:#14202b;--mute:#566573;--line:#d3dae0;--main:#0b6e5f;--note:#ffe08a;--noteink:#3b2c00;--bad:#a3261b}
+@media(prefers-color-scheme:dark){:root{--bg:#10181f;--card:#1a252e;--ink:#eef3f6;--mute:#a3b1bc;--line:#36444f;--main:#58c9b4;--note:#5a4510;--noteink:#ffeebc;--bad:#ff9b8f}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:520px;margin:auto;padding:24px 16px 48px}
@@ -33,6 +33,20 @@ label{display:block;font-weight:600;margin-bottom:6px}
 .f{display:flex;gap:8px}
 input{font:inherit;flex:1;min-width:0;padding:10px 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink)}
 :focus-visible{outline:3px solid var(--main);outline-offset:2px}
+button.p{background:var(--main);border-color:var(--main);color:var(--card);width:100%}
+button:disabled{opacity:.5;cursor:default}
+h3{font-size:19px;margin:0}
+[hidden]{display:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
+.who+button{margin-top:12px}
+.who{list-style:none;margin:16px 0 0;padding:0}
+.who li{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;padding:6px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.who span span{display:block;font-weight:400;color:var(--mute);font-size:15px}
+.who label{display:flex;align-items:center;gap:12px;flex:1;min-height:46px;margin:0}
+.who input{flex:none;width:22px;height:22px;accent-color:var(--main)}
+.who button{flex:none}
+.field{margin-top:14px}
+.err{color:var(--bad);font-weight:600;margin:12px 0 0}
 small{display:block;color:var(--mute);margin-top:8px;font-size:14px}
 </style>
 </head>
@@ -46,7 +60,9 @@ small{display:block;color:var(--mute);margin-top:8px;font-size:14px}
 <button type="button" data-lang="en" lang="en" aria-label="English">EN</button>
 </div>
 </header>
-<div id="list" aria-live="polite"><p class="sub" data-t="loading">Загружаю…</p></div>
+<p id="status" class="sr" role="status"></p>
+<div id="list"><p class="sub" data-t="loading">Загружаю…</p></div>
+<div id="account"></div>
 <form class="card" id="form">
 <label for="name" data-t="myName">Моё имя</label>
 <div class="f"><input id="name" autocomplete="name" maxlength="80"><button data-t="check">Проверить</button></div>
@@ -56,6 +72,9 @@ small{display:block;color:var(--mute);margin-top:8px;font-size:14px}
 <script>
 // Сюда вставить адрес веб-приложения Apps Script (заканчивается на /exec)
 const API_URL = '';
+// Настройки веб-приложения Firebase: { apiKey, authDomain, projectId, appId }. Они не секретны. null = вход выключен
+const FIREBASE = null;
+const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/12.7.0/';
 const TZ = 'Europe/Tallinn';
 const list = document.getElementById('list'), input = document.getElementById('name');
 try { input.value = localStorage.getItem('name') || ''; } catch (e) {}
@@ -73,7 +92,18 @@ const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 
 
 const TEXT = {
   et: {
-    locale: 'et', heading: 'Pühapäevased treeningud', loading: 'Laadin…',
+    locale: 'et',
+    saving: 'Salvestan…', done: 'Salvestatud', retry: 'Proovi uuesti',
+    signInHint: 'Registreerumiseks logi sisse Google’i kontoga.', signIn: 'Logi sisse Google’iga', signOut: 'Logi välja',
+    signInFailed: 'Sisselogimine ei õnnestunud. Kui avasid lehe vestlusrakenduses, ava see Safaris või Chrome’is.',
+    joinTitle: 'Esimene kord siin', joinName: 'Sinu nimi, nagu see tabelisse läheb', code: 'Grupi kood', invited: 'Sul on kutse, koodi pole vaja.', join: 'Jätka',
+    going: n => n > 1 ? 'Registreeri: ' + n : 'Registreeri', cancelOne: 'Tühista', sureCancel: n => 'Kas tühistada registreering: ' + n + '?',
+    pMain: 'põhinimekirjas', pWait: n => 'ootelistis, koht ' + n, wouldMain: 'saab koha', wouldWait: n => 'läheb ootelisti, koht ' + n, byHand: 'Lisatud otse tabelis, tühista seal.',
+    people: 'Minu inimesed', peopleHint: 'Lisa pereliikmed või kaaslased, keda soovid registreerida.', newPerson: 'Lisa nimi', add: 'Lisa', remove: 'Eemalda', rename: 'Salvesta',
+    invite: 'Kopeeri kutse link', copied: 'Link kopeeritud', inviteHint: 'Lingi saaja saab liituda ilma koodita. Jaga seda ainult oma grupi inimestega.',
+    errors: { too_many_changes: 'Selle treeningu jaoks on liiga palju muudatusi. Kirjuta korraldajale.', auth: 'Logi uuesti sisse.', bad_code: 'Kood või kutse ei sobi.', bad_name: 'Nimes võivad olla ainult tähed, tühikud, punkt ja sidekriips.', too_many_tries: 'Liiga palju katseid. Proovi tunni aja pärast uuesti.',
+      name_taken: n => 'Nimi „' + n + '“ on juba nimekirjas. Täpsusta nime, näiteks lisa perekonnanime algustäht.', too_many: 'Ühe konto kohta saab olla kuni 6 inimest.', busy: 'Tabelit muudeti samal ajal. Proovi uuesti.',
+      full: 'Tabelis pole enam vabu ridu.', closed: 'Sellele treeningule ei saa enam registreeruda ega registreeringut muuta.', signup_off: 'Lehe kaudu registreerumine on välja lülitatud.', not_yours: 'Selle nime saab tühistada ainult tabelis.', error: 'Midagi läks valesti. Proovi uuesti.' }, heading: 'Pühapäevased treeningud', loading: 'Laadin…',
     myName: 'Minu nimi', check: 'Kontrolli',
     nameHint: 'Kirjuta nimi täpselt nii, nagu see on tabelis. Nimi salvestatakse sellesse seadmesse.',
     training: 'Treening', cancelled: 'Treening jääb ära',
@@ -86,7 +116,18 @@ const TEXT = {
     error: 'Andmeid ei õnnestunud laadida. Kontrolli internetiühendust ja värskenda lehte', orOpen: ' või ava ', sheet: 'tabel'
   },
   ru: {
-    locale: 'ru', heading: 'Воскресные тренировки', loading: 'Загружаю…',
+    locale: 'ru',
+    saving: 'Сохраняю…', done: 'Сохранено', retry: 'Повторить',
+    signInHint: 'Чтобы записаться, войдите через Google.', signIn: 'Войти через Google', signOut: 'Выйти',
+    signInFailed: 'Не удалось войти. Если вы открыли страницу внутри мессенджера, откройте её в Safari или Chrome.',
+    joinTitle: 'Вы здесь впервые', joinName: 'Ваше имя, как оно будет в таблице', code: 'Код группы', invited: 'У вас есть приглашение, код не нужен.', join: 'Продолжить',
+    going: n => n > 1 ? 'Записать: ' + n : 'Записать', cancelOne: 'Отменить', sureCancel: n => 'Отменить запись: ' + n + '?',
+    pMain: 'в основном составе', pWait: n => 'в очереди, номер ' + n, wouldMain: 'место есть', wouldWait: n => 'попадёт в очередь, номер ' + n, byHand: 'Запись сделана в таблице, отмените её там.',
+    people: 'Мои люди', peopleHint: 'Добавьте родных или друзей, которых хотите записывать.', newPerson: 'Добавить имя', add: 'Добавить', remove: 'Убрать', rename: 'Сохранить',
+    invite: 'Скопировать приглашение', copied: 'Ссылка скопирована', inviteHint: 'По этой ссылке можно войти без кода. Отправляйте её только своим.',
+    errors: { too_many_changes: 'Слишком много изменений для этой тренировки. Напишите организатору.', auth: 'Войдите ещё раз.', bad_code: 'Код или приглашение не подходит.', bad_name: 'В имени могут быть только буквы, пробелы, точка и дефис.', too_many_tries: 'Слишком много попыток. Попробуйте через час.',
+      name_taken: n => 'Имя «' + n + '» уже есть в списке. Уточните его, например добавьте первую букву фамилии.', too_many: 'На один аккаунт можно записать до 6 человек.', busy: 'Таблицу меняли в этот же момент. Попробуйте ещё раз.',
+      full: 'В таблице закончились строки.', closed: 'На эту тренировку уже нельзя записаться или изменить запись.', signup_off: 'Запись через страницу выключена.', not_yours: 'Это имя можно отменить только в таблице.', error: 'Что-то пошло не так. Попробуйте ещё раз.' }, heading: 'Воскресные тренировки', loading: 'Загружаю…',
     myName: 'Моё имя', check: 'Проверить',
     nameHint: 'Напишите так же, как в таблице. Имя сохранится на этом устройстве.',
     training: 'Тренировка', cancelled: 'Тренировка отменена',
@@ -100,7 +141,18 @@ const TEXT = {
     error: 'Не удалось загрузить данные. Проверьте интернет и обновите страницу', orOpen: ' или откройте ', sheet: 'таблицу'
   },
   en: {
-    locale: 'en-GB', heading: 'Sunday trainings', loading: 'Loading…',
+    locale: 'en-GB',
+    saving: 'Saving…', done: 'Saved', retry: 'Try again',
+    signInHint: 'Sign in with Google to sign up for a training.', signIn: 'Sign in with Google', signOut: 'Sign out',
+    signInFailed: 'Could not sign in. If you opened this page inside a chat app, open it in Safari or Chrome.',
+    joinTitle: 'Your first time here', joinName: 'Your name as it will appear in the sheet', code: 'Group code', invited: 'You have an invitation, no code needed.', join: 'Continue',
+    going: n => n > 1 ? 'Sign up ' + n + ' people' : 'Sign up', cancelOne: 'Cancel', sureCancel: n => 'Cancel the sign-up for ' + n + '?',
+    pMain: 'on the main list', pWait: n => 'number ' + n + ' on the waiting list', wouldMain: 'gets a place', wouldWait: n => 'joins the waiting list as number ' + n, byHand: 'Added directly in the sheet, cancel it there.',
+    people: 'My people', peopleHint: 'Add family or friends you want to sign up.', newPerson: 'Add a name', add: 'Add', remove: 'Remove', rename: 'Save',
+    invite: 'Copy invitation link', copied: 'Link copied', inviteHint: 'Anyone with this link can join without the code. Share it only with your group.',
+    errors: { too_many_changes: 'Too many changes for this training. Message the organiser.', auth: 'Please sign in again.', bad_code: 'The code or invitation is not valid.', bad_name: 'A name can contain only letters, spaces, full stops and hyphens.', too_many_tries: 'Too many attempts. Try again in an hour.',
+      name_taken: n => 'The name “' + n + '” is already on the list. Make it more specific, for example add a surname initial.', too_many: 'One account can sign up at most 6 people.', busy: 'The sheet was changed at the same moment. Try again.',
+      full: 'The sheet has run out of rows.', closed: 'You can no longer sign up for this training or change a sign-up.', signup_off: 'Sign-up through this page is turned off.', not_yours: 'This name can only be cancelled in the sheet.', error: 'Something went wrong. Try again.' }, heading: 'Sunday trainings', loading: 'Loading…',
     myName: 'My name', check: 'Check',
     nameHint: 'Write it exactly as in the sheet. Your name is saved on this device.',
     training: 'Training', cancelled: 'Training cancelled',
@@ -156,9 +208,10 @@ function card(t) {
   for (let i = 0; i < t.capacity; i++) s.append(el('i', i < t.taken ? 'on' : ''));
   c.append(s);
   t.notes.forEach(n => c.append(el('p', 'note', n)));
-  if (input.value.trim() && API_URL) c.append(el('p', 'me', !t.me ? L.notListed : t.me.list === 'main' ? L.inMain : L.inWait(t.me.place)));
+  if (member()) people(c, t);
+  else if (input.value.trim() && API_URL) c.append(el('p', 'me', !t.me ? L.notListed : t.me.list === 'main' ? L.inMain : L.inWait(t.me.place)));
   const r = el('div', 'row');
-  if (SHEET_URL) {
+  if (SHEET_URL && !canSignUp()) {
     const sign = el('a', 'b p', L.signUp); sign.href = SHEET_URL; sign.target = '_blank'; sign.rel = 'noopener';
     r.append(sign);
   }
@@ -167,19 +220,195 @@ function card(t) {
   const a = el('a', 'b', 'Apple / .ics'); a.download = 'trenirovka.ics';
   a.href = URL.createObjectURL(new Blob([ics(t)], { type: 'text/calendar' }));
   r.append(g, a); c.append(r);
-  if (!SHEET_URL) c.append(el('small', '', L.noSheet));
-  c.append(el('small', '', L.cantCome));
+  if (!SHEET_URL && !canSignUp() && !FIREBASE) c.append(el('small', '', L.noSheet));
+  if (!webSignup) c.append(el('small', '', L.cantCome));
   return c;
+}
+
+/* ---------- Вход, профиль, запись ---------- */
+
+let auth = null;             // модуль Firebase после загрузки
+let session = null;          // ответ сервера вошедшему: { member, profile, signup }
+let signedIn = false, busy = '', authFailed = false; // busy = где идёт запрос
+let webSignup = false;       // включена ли запись через страницу
+let problem = null;          // { at: где показать, text: () => текст на текущем языке }
+const picked = {}, draft = {}; // отмеченные люди по датам и недописанный текст полей
+let ref = (location.hash.match(/^#ref=([a-f0-9]{32})$/) || [])[1] || '';
+try { if (ref) localStorage.setItem('ref', ref); else ref = localStorage.getItem('ref') || ''; } catch (e) {}
+
+const member = () => !!(session && session.member);
+const canSignUp = () => member() && session.signup;
+const same = (a, b) => a.toLowerCase().replace(/ё/g, 'е') === b.toLowerCase().replace(/ё/g, 'е');
+
+function button(text, run, cls) {
+  const b = el('button', cls, text); b.type = 'button'; b.disabled = !!busy; b.onclick = run; return b;
+}
+function field(id, text, max) {
+  const d = el('div', 'field'), l = el('label', '', text), i = el('input');
+  l.htmlFor = i.id = id; i.maxLength = max; i.value = draft[id] || ''; i.autocomplete = 'off';
+  i.oninput = () => { draft[id] = i.value; };
+  d.append(l, i); i.style.width = '100%';
+  return d;
+}
+function showProblem(at, box) {
+  if (!problem || problem.at !== at) return;
+  const p = el('p', 'err', problem.text()); p.setAttribute('role', 'alert'); box.append(p);
+}
+
+async function ask(action, extra) {
+  const token = await auth.currentUser().getIdToken();
+  // Без заголовка Content-Type: Apps Script не отвечает на предварительные CORS-запросы
+  const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ token, action, ...extra }) });
+  const data = await res.json();
+  if (!data.ok) throw data;
+  session = data; state = data.trainings; webSignup = data.signup;
+}
+
+async function act(at, action, extra) {
+  if (busy) return false;
+  busy = at; problem = null; render();
+  let ok = true;
+  try { await ask(action, extra); }
+  catch (e) {
+    ok = false;
+    problem = { at, text: () => { const m = L.errors[e.error] || L.errors.error; return typeof m === 'function' ? m(e.name || '') : m; } };
+  }
+  busy = ''; render();
+  if (ok && action !== 'me') document.getElementById('status').textContent = L.done;
+  return ok;
+}
+
+// Свои люди внутри карточки тренировки: кто записан, кого можно записать
+function people(c, t) {
+  const ul = el('ul', 'who'), mine = t.mine || [];
+  mine.forEach(p => {
+    const li = el('li'), s = el('span', '', p.name);
+    s.append(el('span', '', (p.list === 'main' ? L.pMain : L.pWait(p.place)) + (p.own ? '' : '. ' + L.byHand)));
+    li.append(s);
+    if (p.own && canSignUp()) {
+      const b = button(L.cancelOne, () => { if (confirm(L.sureCancel(p.name))) act(t.key, 'cancel', { key: t.key, name: p.name }); });
+      b.setAttribute('aria-label', L.cancelOne + ': ' + p.name); li.append(b);
+    }
+    ul.append(li);
+  });
+  const rest = [session.profile.name, ...session.profile.people].filter(n => !mine.some(p => same(p.name, n)));
+  if (canSignUp() && rest.length) {
+    const set = picked[t.key] || (picked[t.key] = new Set(mine.length ? [] : [session.profile.name]));
+    const chosen = () => rest.filter(n => set.has(n));
+    const go = button('', async () => {
+      if (await act(t.key, 'signup', { key: t.key, names: chosen() })) { set.clear(); render(); }
+    }, 'p');
+    const marks = [];
+    const update = () => {
+      let next = t.taken + t.waiting;
+      marks.forEach(([n, mark]) => {
+        if (!set.has(n)) { mark.textContent = ''; return; }
+        next++;
+        mark.textContent = next <= t.capacity ? L.wouldMain : L.wouldWait(next - t.capacity);
+      });
+      go.textContent = busy === t.key ? L.saving : L.going(chosen().length); go.disabled = !!busy || !chosen().length;
+    };
+    rest.forEach(n => {
+      const li = el('li'), l = el('label'), i = el('input'), s = el('span', '', n), mark = el('span');
+      i.type = 'checkbox'; i.id = t.key + '/' + n; i.checked = set.has(n); i.disabled = !!busy;
+      i.onchange = () => { if (i.checked) set.add(n); else set.delete(n); update(); };
+      s.append(mark); marks.push([n, mark]); l.append(i, s); li.append(l); ul.append(li);
+    });
+    update(); c.append(ul, go);
+  } else if (mine.length) c.append(ul);
+  else c.append(el('p', 'me', L.notListed));
+  showProblem(t.key, c);
+}
+
+function account() {
+  const box = document.getElementById('account'); box.replaceChildren();
+  if (member()) list.after(box); else list.before(box); // пока человек не вошёл, вход стоит первым
+  document.getElementById('form').hidden = signedIn || webSignup;
+  if (authFailed) { box.append(el('p', 'card err', L.signInFailed)); return; }
+  if (!FIREBASE || !API_URL || !auth || (!signedIn && state && !webSignup)) return;
+  const c = el('section', 'card'); box.append(c);
+  if (!signedIn) {
+    c.append(el('p', 'sub', L.signInHint), el('br'), button(L.signIn, signIn, 'p'));
+  } else if (!session) {
+    if (busy || !problem) c.append(el('p', 'sub', L.loading));
+    else { const r = el('div', 'row'); r.append(button(L.retry, load)); showProblem('account', c); c.append(r, button(L.signOut, () => auth.signOut())); return; }
+  } else if (!member()) {
+    const f = el('form'); f.append(el('h3', '', L.joinTitle), field('joinName', L.joinName, 40));
+    if (ref) f.append(el('small', '', L.invited)); else f.append(field('joinCode', L.code, 40));
+    const b = el('button', 'p', busy ? L.saving : L.join); b.disabled = !!busy; b.style.marginTop = '16px'; f.append(b);
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const ok = await act('account', 'join', { name: draft.joinName || '', code: draft.joinCode || '', ref });
+      if (!ok && ref) { ref = ''; try { localStorage.removeItem('ref'); } catch (e) {} render(); }
+    };
+    c.append(f);
+  } else {
+    const p = session.profile, save = (name, list) => act('account', 'profile', { name, people: list });
+    if (draft.myName == null) draft.myName = p.name;
+    c.append(el('h3', '', L.people));
+    const f1 = el('form'), d1 = field('myName', L.myName, 40), row1 = el('div', 'f'); row1.append(d1.querySelector('input'));
+    const b1 = el('button', '', L.rename); b1.disabled = !!busy; row1.append(b1); d1.append(row1); f1.append(d1);
+    f1.onsubmit = e => { e.preventDefault(); save(draft.myName, p.people); };
+    c.append(f1);
+    const ul = el('ul', 'who');
+    p.people.forEach(n => {
+      const li = el('li'), b = button(L.remove, () => save(p.name, p.people.filter(x => x !== n)));
+      b.setAttribute('aria-label', L.remove + ': ' + n); li.append(el('span', '', n), b); ul.append(li);
+    });
+    c.append(ul);
+    if (p.people.length + 1 < p.max) {
+      const f2 = el('form'), d2 = field('newPerson', L.newPerson, 40), row2 = el('div', 'f'); row2.append(d2.querySelector('input'));
+      const b2 = el('button', '', L.add); b2.disabled = !!busy; row2.append(b2); d2.append(row2); f2.append(d2, el('small', '', L.peopleHint));
+      f2.onsubmit = async e => { e.preventDefault(); if (await save(p.name, [...p.people, draft.newPerson || ''])) { draft.newPerson = ''; render(); } };
+      c.append(f2);
+    }
+    const link = location.origin + location.pathname + '#ref=' + p.ref;
+    const copy = button(L.invite, async () => {
+      try { await navigator.clipboard.writeText(link); copy.textContent = L.copied; } catch (e) { prompt(L.invite, link); }
+    });
+    const r = el('div', 'row'); r.append(copy); c.append(r, el('small', '', L.inviteHint));
+  }
+  showProblem('account', c);
+  if (signedIn) { const r = el('div', 'row'); r.append(button(L.signOut, () => auth.signOut())); c.append(r); }
+}
+
+async function signIn() {
+  problem = null;
+  try { await auth.signIn(); }
+  catch (e) {
+    if (/popup-closed|cancelled-popup/.test(e.code || '')) return;
+    problem = { at: 'account', text: () => L.signInFailed }; render();
+  }
+}
+
+async function startAuth() {
+  const [app, fb] = await Promise.all([import(FIREBASE_SDK + 'firebase-app.js'), import(FIREBASE_SDK + 'firebase-auth.js')]);
+  const a = fb.getAuth(app.initializeApp(FIREBASE));
+  auth = { signIn: () => fb.signInWithPopup(a, new fb.GoogleAuthProvider()), signOut: () => fb.signOut(a), currentUser: () => a.currentUser };
+  fb.onAuthStateChanged(a, user => {
+    signedIn = !!user; session = null; problem = null;
+    Object.keys(picked).forEach(k => delete picked[k]); Object.keys(draft).forEach(k => delete draft[k]);
+    render(); load();
+  });
 }
 
 // null = ещё грузится, 'error' = ошибка, иначе список тренировок
 let state = null;
 
 function render() {
+  const focused = document.activeElement && document.activeElement.id;
+  draw();
+  // Карточки создаются заново, поэтому возвращаем фокус в то же поле
+  const n = focused && document.getElementById(focused);
+  if (n && n !== document.activeElement) n.focus({ preventScroll: true });
+}
+
+function draw() {
   document.documentElement.lang = lang;
   document.title = L.heading;
   document.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === lang));
   document.querySelectorAll('[data-t]').forEach(n => { n.textContent = L[n.dataset.t]; });
+  account();
   if (!state) return;
   list.replaceChildren();
   if (state === 'error') {
@@ -199,12 +428,13 @@ function render() {
 }
 
 async function load() {
+  if (signedIn) { if (!busy) await act('account', 'me'); if (session) return; }
   try {
     if (API_URL) {
       const res = await fetch(API_URL + '?name=' + encodeURIComponent(input.value.trim()));
       const data = await res.json();
       if (!data.ok) throw new Error('api');
-      state = data.trainings;
+      state = data.trainings; webSignup = data.signup;
     } else state = [];
   } catch (e) { state = 'error'; }
   render();
@@ -224,6 +454,7 @@ document.getElementById('form').addEventListener('submit', e => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 render();
 load();
+if (FIREBASE && API_URL) startAuth().catch(e => { console.error(e); authFailed = true; render(); });
 </script>
 </body>
 </html>
