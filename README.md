@@ -93,6 +93,9 @@ This is the most important part, and it must not be broken.
 - Viewing needs no login. Signing up needs a Google login, a name (suggested from the Google account, editable), and, if `GROUP_CODE` is set, either that code or another member's invitation link (`#ref=...`). Without `GROUP_CODE` anyone with a Google account can sign up.
 - One account can sign up to 6 people, including its owner. Each gets a separate row and place.
 - Each square on a training shows initials, or the member's Google photo if they chose it in their profile: green for the main list, yellow for the waiting list, crossed out for cancelled. The photo appears only on a member's own sign-up made through the page.
+- When a place becomes free, the person who moves from the waiting list to the main list gets an email in their language: at once if someone cancelled on the page, within about 5 minutes if a name was struck through in the sheet. It works for sign-ups made through the page.
+- Members also get an email about new dates; people signed up for a date get one when it is cancelled, back on, moved to another time or has a new announcement. Everything goes into one email, sent about 5–10 minutes after the last edit of the sheet.
+- Both kinds of email can be turned off in the profile. The emails come from the script owner's Gmail address; Google limits how many can be sent per day.
 - The Profile button opens the page where members change their name and manage their people.
 - Cancelling strikes through one name. Only names signed up through the page by the same account can be cancelled there; the rest are cancelled in the sheet.
 - One account can use at most 12 rows per training, including cancelled ones, so that nobody fills up the sheet.
@@ -118,7 +121,7 @@ Project Settings → Script Properties:
 | `ADMIN_ALIASES` | other spellings of the name, comma-separated, optional |
 | `FEATURE_AUTO_REGISTER` | `true` turns automatic sign-up on, anything else turns it off |
 | `LOG_SPREADSHEET_ID` | the change log file; the script creates it and fills this in |
-| `STATE`, `LIST_<date>` | internal, maintained by the script; do not edit by hand |
+| `STATE`, `LIST_<date>`, `WAIT_<date>`, `NEWS` | internal, maintained by the script; do not edit by hand |
 
 ## Change log
 
@@ -210,7 +213,7 @@ The texts are in the `TEXT` object in `public/index.html`. The page picks Estoni
 - Do not put the sheet's ID or link in code, the README, tests or commits. Do not publish the `#s=` link: if anyone with the link can edit the sheet, it gives that ability to everyone who receives it.
 - The API returns announcement texts to everyone. Google Docs, Sheets and Drive links are cut out of them.
 - Do not put the group code in the repository. Anyone who has the code or an invitation link can join.
-- Firestore holds participants' names and Google user IDs. Keep its rules closed.
+- Firestore holds participants' names, Google user IDs and, unless they turned emails off, email addresses. Keep its rules closed.
 - `doGet` must not write anything: anyone can call it.
 
 ## Next steps

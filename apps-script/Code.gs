@@ -85,6 +85,7 @@ function doPost(e) {
         addDates_(req);
       } else fail_('error');
     }
+    if (user) user = saveContact_(who, user, req.lang);
     out = memberView_(uid, user);
     out.admin = !!user && isAdmin_(who);
   } catch (err) {
@@ -156,9 +157,22 @@ function saveProfile_(who, user, req) {
   });
   user.name = all[0];
   user.people = all.slice(1);
+  if (typeof req.notify === 'boolean') user.notify = req.notify;
+  if (typeof req.news === 'boolean') user.news = req.news;
   if (typeof req.photo === 'boolean') user.photo = req.photo ? who.photo : ''; // адрес берём у Google, а не со страницы
   dbSet_('users/' + who.uid, user);
   saveFace_(who.uid, user);
+  return user;
+}
+
+// Адрес и язык для писем. Все письма отключены - адрес не храним.
+function saveContact_(who, user, lang) {
+  var email = user.notify === false && user.news === false ? '' : who.email;
+  lang = MAIL.hasOwnProperty(lang) ? lang : user.lang || 'en';
+  if (user.email === email && user.lang === lang) return user;
+  user.email = email;
+  user.lang = lang;
+  dbSet_('users/' + who.uid, user);
   return user;
 }
 
@@ -216,6 +230,7 @@ function signup_(uid, user, req) {
       dbSet_('signups/current', JSON.parse(before));
       fail_(problem);
     }
+    trackQueue_(t, owners);
   });
 }
 
@@ -231,9 +246,11 @@ function cancel_(uid, req) {
       if (!unchanged_(range, t)) fail_('busy');
       range.getCell(row + 1, 1).setFontLine('line-through');
       SpreadsheetApp.flush();
+      t.struck[row] = true;
     }
     delete owners[t.key][name];
     dbSet_('signups/current', owners);
+    trackQueue_(t, owners);
   });
 }
 
@@ -241,7 +258,7 @@ function cancel_(uid, req) {
 // names - все действующие записи по порядку; их видят только вошедшие участники.
 function memberView_(uid, user) {
   var out = { ok: true, signup: signupOn_(), member: !!user, needCode: !!prop_('GROUP_CODE') };
-  if (user) out.profile = { name: user.name, people: user.people, ref: user.ref, max: MAX_PEOPLE, photo: !!user.photo };
+  if (user) out.profile = { name: user.name, people: user.people, ref: user.ref, max: MAX_PEOPLE, photo: !!user.photo, notify: user.notify !== false, news: user.news !== false };
   var owners = user ? dbGet_('signups/current') || {} : {}, faces = user ? dbGet_('users/_faces') || {} : {};
   out.trainings = loadCached_().map(function (t) {
     var v = publicView_(t, ''), own = owners[t.key] || {};
@@ -269,6 +286,123 @@ function memberView_(uid, user) {
     return v;
   });
   return out;
+}
+
+/* ---------- Письмо тому, кто перешёл из очереди в основной состав ---------- */
+
+var APP_URL = 'https://werun-prants-team.web.app';
+var MAIL = {
+  et: { fresh: 'Uued treeningud', off_: 'Treening jääb ära', on_: 'Treening siiski toimub', time: 'Uus kellaaeg', note: 'Teade', subject: 'Oled põhinimekirjas', body: 'Koht vabanes, nüüd põhinimekirjas:', cant: 'Ei saa tulla? Tühista registreering siin, et järgmine saaks koha:', off: 'Need kirjad saab välja lülitada profiilis.' },
+  ru: { fresh: 'Новые тренировки', off_: 'Тренировка отменена', on_: 'Тренировка всё-таки будет', time: 'Новое время', note: 'Объявление', subject: 'Вы в основном составе', body: 'Освободилось место, теперь в основном составе:', cant: 'Не сможете прийти? Отмените запись здесь, чтобы место досталось следующему:', off: 'Эти письма можно отключить в профиле.' },
+  en: { fresh: 'New trainings', off_: 'Training cancelled', on_: 'The training will take place after all', time: 'New time', note: 'Announcement', subject: 'You are on the main list', body: 'A place became free, now on the main list:', cant: 'Can’t come? Cancel here so that the next person gets the place:', off: 'You can turn these emails off in your profile.' }
+};
+
+// Помнит очередь в свойстве WAIT_<дата> и пишет тем, кто был в ней, а теперь в основном составе.
+// Вызывать под блокировкой. Сбой здесь не должен мешать записи и отмене.
+function trackQueue_(t, owners) {
+  if (t.cancelled) return;
+  try {
+    var props = PropertiesService.getScriptProperties(), key = 'WAIT_' + t.key, raw = props.getProperty(key);
+    var list = active_(t), main = list.slice(0, t.capacity), mainKeys = main.map(norm_);
+    var wait = list.slice(t.capacity).map(norm_).filter(function (n) { return mainKeys.indexOf(n) < 0; });
+    var was = JSON.parse(raw || '[]'), now = JSON.stringify(wait);
+    // Сначала запоминаем, потом пишем: при сбое лучше одно потерянное письмо, чем одно и то же каждые 5 минут
+    if (now !== (raw || '[]')) props.setProperty(key, now);
+    var up = main.filter(function (n) { return was.indexOf(norm_(n)) >= 0; });
+    if (!up.length || t.start <= Date.now()) return;
+    var own = (owners || dbGet_('signups/current') || {})[t.key] || {}, byUser = {};
+    up.forEach(function (n) {
+      var uid = own[norm_(n)];
+      if (typeof uid === 'string') (byUser[uid] = byUser[uid] || []).push(n);
+    });
+    Object.keys(byUser).forEach(function (uid) { mailPromoted_(t, uid, byUser[uid]); });
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+function mailPromoted_(t, uid, names) {
+  try {
+    var user = dbGet_('users/' + uid);
+    if (!user || !user.email || user.notify === false) return;
+    var m = MAIL[user.lang] || MAIL.en;
+    MailApp.sendEmail(user.email, m.subject + ': ' + t.key,
+      m.body + '\n' + names.join('\n') + '\n\n' + t.key + ', ' + hours_(t) + (t.title ? ' ' + t.title : '') +
+      '\n\n' + m.cant + '\n' + APP_URL + '\n\n' + m.off, { name: 'WERUN PRANTS TEAM' });
+  } catch (err) {
+    console.error(err); // письмо одному не должно мешать остальным
+  }
+}
+
+/* ---------- Письма о новых датах и изменениях ---------- */
+
+function hours_(t) {
+  return Utilities.formatDate(new Date(t.start), TZ, 'HH:mm') + '–' + Utilities.formatDate(new Date(t.end), TZ, 'HH:mm');
+}
+
+// Сравнивает даты с теми, о которых уже писали. Ждёт, пока таблица не меняется два запуска подряд:
+// иначе на каждую правку админа уходило бы отдельное письмо. Возвращает события, письма шлёт sendNews_.
+function collectNews_(trainings, props) {
+  var saved = JSON.parse(props.getProperty('NEWS') || 'null'), cur = {}, events = [];
+  trainings.forEach(function (t) { cur[t.key] = [t.start, t.end, t.cancelled ? 1 : 0, hash_(t.notes.join('\n'))]; });
+  var known = saved ? saved.known : cur;
+  var stable = saved && JSON.stringify(saved.seen) === JSON.stringify(cur);
+  if (stable) {
+    trainings.forEach(function (t) {
+      var a = known[t.key], b = cur[t.key];
+      var ev = { key: t.key, line: t.key + (t.cancelled ? '' : ', ' + hours_(t)) + (t.title ? ' ' + t.title : ''), names: namesOn_(t, props) };
+      function add(type, line) { events.push({ type: type, key: ev.key, line: line || ev.line, names: ev.names }); }
+      if (!a) { if (!t.cancelled) add('fresh'); return; }
+      if (a[2] !== b[2]) add(b[2] ? 'off_' : 'on_');
+      else if (!b[2] && (a[0] !== b[0] || a[1] !== b[1])) add('time');
+      var text = t.notes.map(hideLinks_).filter(String).join('\n');
+      if (a[3] !== b[3] && text && !t.cancelled) add('note', text);
+    });
+    // дата, пропавшая с листа, остаётся известной, пока не пройдёт
+    Object.keys(known).forEach(function (k) { if (!cur[k] && time_(k, '23:59') > Date.now()) cur[k] = known[k]; });
+    known = cur;
+  }
+  var seen = {};
+  trainings.forEach(function (t) { seen[t.key] = [t.start, t.end, t.cancelled ? 1 : 0, hash_(t.notes.join('\n'))]; });
+  var next = JSON.stringify({ known: known, seen: seen });
+  if (next !== props.getProperty('NEWS')) props.setProperty('NEWS', next);
+  return events;
+}
+
+// Кто записан. У отменённой тренировки список не читается, берём последний известный из лога.
+function namesOn_(t, props) {
+  var old = t.cancelled && JSON.parse(props.getProperty('LIST_' + t.key) || 'null');
+  return (old ? old.active : active_(t)).map(norm_);
+}
+
+// Новые даты - всем участникам, изменения - только записанным на эту дату. Каждому одно письмо.
+function sendNews_(events) {
+  if (!events.length) return;
+  var owners = dbGet_('signups/current') || {}, users = dbList_('users'), left = MailApp.getRemainingDailyQuota() - 5, missed = 0;
+  Object.keys(users).forEach(function (uid) {
+    var u = users[uid];
+    if (uid.charAt(0) === '_' || !u.email || u.news === false) return;
+    var mine = [u.name].concat(u.people).map(norm_), m = MAIL[u.lang] || MAIL.en, parts = [], first = '';
+    ['off_', 'time', 'on_', 'fresh', 'note'].forEach(function (type) {
+      var lines = [];
+      events.forEach(function (e) {
+        var own = owners[e.key] || {};
+        var concerns = type === 'fresh' || e.names.some(function (n) { return own[n] === uid || mine.indexOf(n) >= 0; });
+        if (e.type === type && concerns && lines.indexOf(e.line) < 0) lines.push(e.line);
+      });
+      if (!lines.length) return;
+      first = first || m[type] + (type === 'note' ? '' : ': ' + lines[0].slice(0, 10) + (lines.length > 1 ? ' +' + (lines.length - 1) : ''));
+      parts.push(m[type] + ':\n' + lines.join('\n'));
+    });
+    if (!parts.length) return;
+    if (left-- <= 0) { missed++; return; }
+    try {
+      MailApp.sendEmail(u.email, first, parts.join('\n\n') + '\n\n' + APP_URL + '\n\n' + m.off, { name: 'WERUN PRANTS TEAM' });
+    } catch (err) {
+      console.error(err);
+    }
+  });
+  if (missed) console.error('Дневной лимит писем Google исчерпан, не отправлено: ' + missed);
 }
 
 /* ---------- Новые даты, только админ ---------- */
@@ -359,6 +493,19 @@ function dbGet_(path) {
   if (code === 404) return null;
   if (code !== 200) throw new Error('Firestore ' + code + ': ' + res.getContentText().slice(0, 300));
   return JSON.parse(JSON.parse(res.getContentText()).fields.json.stringValue);
+}
+
+// Все документы коллекции: {id: значение}
+function dbList_(name) {
+  var out = {}, page = '';
+  do {
+    var res = db_(name + '?pageSize=300' + (page ? '&pageToken=' + encodeURIComponent(page) : ''), { method: 'get' });
+    if (res.getResponseCode() !== 200) throw new Error('Firestore ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 300));
+    var data = JSON.parse(res.getContentText());
+    (data.documents || []).forEach(function (d) { out[d.name.split('/').pop()] = JSON.parse(d.fields.json.stringValue); });
+    page = data.nextPageToken;
+  } while (page);
+  return out;
 }
 
 function dbSet_(path, value) {
@@ -491,6 +638,7 @@ function setup() {
 function tick() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return;
+  var news = [];
   try {
     var props = PropertiesService.getScriptProperties();
     var me = adminNames_(props);
@@ -522,11 +670,16 @@ function tick() {
     });
 
     props.setProperty('STATE', JSON.stringify(state));
+    trainings.forEach(function (t) { trackQueue_(t); });
+    props.getKeys().forEach(function (k) {
+      if (k.indexOf('WAIT_') === 0 && time_(k.slice(5), '23:59') < Date.now()) props.deleteProperty(k);
+    });
     try {
       updateLog_(trainings, props, first);
     } catch (err) {
       console.error(err); // сбой лога не должен мешать письмам
     }
+    news = collectNews_(trainings, props);
     if (msgs.length) {
       MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'Тренировки: ' + msgs[0].split('\n')[0].slice(0, 90),
         msgs.join('\n\n') + '\n\nhttps://docs.google.com/spreadsheets/d/' + spreadsheetId_());
@@ -534,6 +687,7 @@ function tick() {
   } finally {
     lock.releaseLock();
   }
+  sendNews_(news); // после блокировки: много писем не должны задерживать чью-то запись
 }
 
 // Короткий отпечаток текста: одно свойство скрипта вмещает не больше 9 КБ.

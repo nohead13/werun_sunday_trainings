@@ -13,12 +13,13 @@ const tab=n=>({setName(x){tabs[x]=tabs[n];return tab(x)},setFrozenRows(){},clear
  getRange:(r,c,h,w)=>({setNumberFormat(){},setValues:v=>{A.equal(v.length,h);v.forEach((x,i)=>{A.equal(x.length,w);tabs[n][r-1+i]=x})}})});
 const book={getId:()=>'log',setSpreadsheetTimeZone(){},getSheets:()=>[tab('Sheet1')],insertSheet:n=>{tabs[n]=[];return tab(n)},getSheetByName:tab};
 const logRows=()=>tabs['Лог'].slice(1).map(r=>r.slice(1).map(x=>x.replace(/^'/,'')).join('|'));
+let sent=[],mailFail=false,quota=100; // письма участникам отдельно от писем админу
 // Firebase: токен 'g:ID' = вход через Google; db = содержимое Firestore
 let db={},cache={},dbFail=false,uuid=0;
 const reply=(c,b)=>({getResponseCode:()=>c,getContentText:()=>JSON.stringify(b)});
 const web=(url,o)=>{if(url.includes('accounts:lookup')){const [p,id]=JSON.parse(o.payload).idToken.split(':');
-  return p==='bad'?reply(400,{}):reply(200,{users:[{localId:id,photoUrl:id==='2'?'https://evil.example/x.png':'https://lh3.googleusercontent.com/a/pic'+id+'=s96-c',disabled:p==='off',providerUserInfo:[{providerId:p==='mail'?'password':'google.com'}]}]})}
- const k=url.split('/documents/')[1];if(o.method==='patch'){if(dbFail)return reply(500,{});db[k]=JSON.parse(o.payload);return reply(200,{})}
+  return p==='bad'?reply(400,{}):reply(200,{users:[{localId:id,email:'u'+id+'@example.com',emailVerified:true,photoUrl:id==='2'?'https://evil.example/x.png':'https://lh3.googleusercontent.com/a/pic'+id+'=s96-c',disabled:p==='off',providerUserInfo:[{providerId:p==='mail'?'password':'google.com'}]}]})}
+ const k=url.split('/documents/')[1];if(k.startsWith('users?'))return reply(200,{documents:Object.keys(db).filter(x=>x.startsWith('users/')).map(x=>({name:'p/documents/'+x,...db[x]}))});if(o.method==='patch'){if(dbFail)return reply(500,{});db[k]=JSON.parse(o.payload);return reply(200,{})}
  return db[k]?reply(200,db[k]):reply(404,{})};
 const post=(token,action,x)=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({token,action,...x})}}));
 const ctx={console,UrlFetchApp:{fetch:web},ScriptApp:{getOAuthToken:()=>'t'},JSON,Date:D,Math,String,
@@ -26,9 +27,9 @@ const ctx={console,UrlFetchApp:{fetch:web},ScriptApp:{getOAuthToken:()=>'t'},JSO
  CacheService:{getScriptCache:()=>({get:k=>k.startsWith('join_')?cache[k]||null:null,put:(k,v)=>cache[k]=v,remove(){}})},
  LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
  PropertiesService:{getScriptProperties:()=>({getProperty:k=>k in props?props[k]:null,setProperty:(k,v)=>props[k]=v,getKeys:()=>Object.keys(props),deleteProperty:k=>{delete props[k]}})},
- MailApp:{sendEmail:(a,s,b)=>mails.push(b)},Session:{getEffectiveUser:()=>({getEmail:()=>'x'})},
+ MailApp:{getRemainingDailyQuota:()=>quota,sendEmail:(a,s,b)=>{if(mailFail)throw new Error('mail');if(a==='x')mails.push(b);else sent.push(a+'|'+s+'|'+b)}},Session:{getEffectiveUser:()=>({getEmail:()=>'x'})},
  ContentService:{MimeType:{},createTextOutput:t=>({setMimeType:()=>t})},
- Utilities:{getUuid:()=>(++uuid+'').padStart(32,'0'),parseDate:s=>{const m=s.match(/\d+/g).map(Number);return new Date(Date.UTC(m[2],m[1]-1,m[0],m[3]-2,m[4]))}}};
+ Utilities:{formatDate:d=>new Date(+d+2*36e5).toISOString().slice(11,16),getUuid:()=>(++uuid+'').padStart(32,'0'),parseDate:s=>{const m=s.match(/\d+/g).map(Number);return new Date(Date.UTC(m[2],m[1]-1,m[0],m[3]-2,m[4]))}}};
 vm.createContext(ctx);vm.runInContext(fs.readFileSync(require('path').join(__dirname,'../apps-script/Code.gs'),'utf8'),ctx);
 const HEAD=' P 27.12.2026 15:30-17:30 "HO-HO-HO! WOD" Pidulik TRENN';
 const X=i=>struck.add((3+i)+',2');
@@ -157,6 +158,43 @@ A(!ctx.doGet({}).includes('googleusercontent'));A.equal(post('g:9','me').trainin
 post('g:1','cancel',{key:D1,name:'Peeter'});post('g:1','cancel',{key:D1,name:'Anna'});post('g:1','signup',{key:D1,names:['Anna']});
 r1=post('g:3','me').trainings[0];A.deepEqual(r1.gone,['Peeter']);A.deepEqual(r1.names,['P1','P2','P3','Boris','Anna']);
 A.deepEqual(post('g:1','profile',{name:'Anna',photo:false}).trainings[0].photos,{});
+// queue: an email goes out once when a person moves into the main list
+const mainMails=()=>sent.map(x=>x.split('|').slice(0,2).join('|'));
+make(15);on();sent=[];for(const [id,name,lang] of [['1','Anna','ru'],['2','Boris','et'],['3','Karl','en']])post('g:'+id,'join',{name,lang,code:'test_code'});
+post('g:1','profile',{name:'Anna',lang:'ru',people:['Peeter']});post('g:3','signup',{key:D1,names:['Karl']});
+post('g:1','signup',{key:D1,names:['Anna','Peeter'],lang:'ru'});post('g:2','signup',{key:D1,names:['Boris'],lang:'et'});A.equal(sent.length,0);
+post('g:3','cancel',{key:D1,name:'Karl',lang:'en'});A.deepEqual(mainMails(),['u1@example.com|Вы в основном составе: 27.12.2026']);
+A(sent[0].includes('\nAnna\n')&&!sent[0].includes('Peeter')&&sent[0].includes('15:30–17:30'));
+ctx.tick();ctx.tick();A.equal(sent.length,1);
+X(3);X(4);ctx.tick();A.deepEqual(mainMails().slice(1).sort(),['u1@example.com|Вы в основном составе: 27.12.2026','u2@example.com|Oled põhinimekirjas: 27.12.2026']);ctx.tick();A.equal(sent.length,3);
+A(!ctx.doGet({}).includes('@'));A(!JSON.stringify(post('g:3','me')).includes('u1@'));
+// off in the profile -> no email; a mail failure does not break cancelling or repeat
+make(16);on();sent=[];post('g:1','join',{name:'Anna',code:'test_code'});A.equal(post('g:1','profile',{name:'Anna',notify:false}).profile.notify,false);
+post('g:1','signup',{key:D1,names:['Anna']});X(1);ctx.tick();A.equal(sent.length,0);
+make(15);on();post('g:1','join',{name:'Anna',code:'test_code'});post('g:3','join',{name:'Karl',code:'test_code'});
+post('g:3','signup',{key:D1,names:['Karl']});post('g:1','signup',{key:D1,names:['Anna']});mailFail=true;ctx.console={error(){},log(){}};
+A.equal(post('g:3','cancel',{key:D1,name:'Karl'}).ok,true);mailFail=false;ctx.console=console;ctx.tick();A.equal(sent.length,0);
+// moved up by hand-written entries: nobody to write to; past dates are forgotten
+make(17);reset();ctx.tick();X(1);ctx.tick();A.equal(sent.length,0);now=Date.UTC(2026,11,28);ctx.tick();A(!Object.keys(props).some(k=>k.startsWith('WAIT_')));now=Date.UTC(2026,11,22,10);
+// news: new dates to everyone, changes only to those signed up, one email, only once the sheet has settled
+const HEAD2=' P 03.01.2027 15:30-16:45',news=()=>sent.map(x=>x.split('|').slice(0,2).join('|')).sort();
+const second=()=>{grid.forEach((row,i)=>{row[4]=i===3?HEAD2:''})};
+make(2);on();sent=[];for(const [id,name,lang] of [['1','Anna','ru'],['2','Boris','et'],['3','Karl','en']])post('g:'+id,'join',{name,lang,code:'test_code'});
+post('g:3','profile',{name:'Karl',lang:'en',news:false,photo:true});post('g:1','signup',{key:D1,names:['Anna'],lang:'ru'});
+ctx.tick();ctx.tick();ctx.tick();A.equal(sent.length,0);
+second();ctx.tick();A.equal(sent.length,0);ctx.tick();A.deepEqual(news(),['u1@example.com|Новые тренировки: 03.01.2027','u2@example.com|Uued treeningud: 03.01.2027']);
+A(sent[0].includes('03.01.2027, 15:30–16:45'));ctx.tick();ctx.tick();A.equal(sent.length,2);
+// header broken and repaired: nothing is sent again
+grid[3][4]='?';ctx.tick();ctx.tick();ctx.tick();grid[3][4]=HEAD2;ctx.tick();ctx.tick();ctx.tick();A.equal(sent.length,2);
+// new time and announcement in one email, only to Anna; links to the sheet are cut out
+sent=[];grid[3][2]=HEAD.replace('15:30','16:00');ctx.tick();grid[4][3]='Принесите коврик https://docs.google.com/spreadsheets/d/SECRET';ctx.tick();A.equal(sent.length,0);ctx.tick();
+A.deepEqual(news(),['u1@example.com|Новое время: 27.12.2026']);A(sent[0].includes('16:00–17:30')&&sent[0].includes('Принесите коврик')&&!sent[0].includes('SECRET'));
+// cancelled although the names are overwritten, then on again
+sent=[];{const p=grid[4][2];grid[4][2]='TRENNI EI TOIMU';ctx.tick();ctx.tick();ctx.tick();A.deepEqual(news(),['u1@example.com|Тренировка отменена: 27.12.2026']);grid[4][2]=p;ctx.tick();ctx.tick();A.deepEqual(news(),['u1@example.com|Тренировка всё-таки будет: 27.12.2026','u1@example.com|Тренировка отменена: 27.12.2026']);}
+// Google's daily limit: no crash, no repeats
+sent=[];quota=6;ctx.console={error(){},log(){}};grid.forEach((row,i)=>{row[5]=i===3?' P 10.01.2027 15:30-16:45':''});ctx.tick();ctx.tick();ctx.tick();A.equal(sent.length,1);quota=100;ctx.console=console;
+// both kinds off -> address is not stored
+post('g:2','profile',{name:'Boris',notify:false,news:false});A(!db['users/2'].fields.json.stringValue.includes('@'));
 // with login on, the public API no longer answers "is this person coming?"
 make(5);on();A.equal(JSON.parse(ctx.doGet({parameter:{name:'P1'}})).trainings[0].me,null);
 // someone removed from the profile can still be cancelled
