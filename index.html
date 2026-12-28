@@ -11,7 +11,11 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:520px;margin:auto;padding:24px 16px 48px}
-h1{font-size:19px;margin:0 0 16px}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-bottom:16px}
+h1{font-size:19px;margin:0}
+.lang{display:flex;gap:4px}
+.lang button{min-height:44px;min-width:44px;padding:6px 8px;font-size:15px;border-color:transparent;color:var(--mute)}
+.lang button[aria-pressed=true]{border-color:var(--main);color:var(--ink)}
 .card{background:var(--card);border-radius:14px;padding:20px;margin-bottom:16px}
 h2{font-size:28px;line-height:1.15;margin:0;letter-spacing:-.02em}
 .sub{color:var(--mute);margin:4px 0 0}
@@ -34,12 +38,19 @@ small{display:block;color:var(--mute);margin-top:8px;font-size:14px}
 </head>
 <body>
 <main>
-<h1>Воскресные тренировки</h1>
-<div id="list" aria-live="polite"><p class="sub">Загружаю…</p></div>
+<header>
+<h1 data-t="heading">Воскресные тренировки</h1>
+<div class="lang" id="lang">
+<button type="button" data-lang="et" lang="et" aria-label="Eesti keel">ET</button>
+<button type="button" data-lang="ru" lang="ru" aria-label="Русский язык">RU</button>
+<button type="button" data-lang="en" lang="en" aria-label="English">EN</button>
+</div>
+</header>
+<div id="list" aria-live="polite"><p class="sub" data-t="loading">Загружаю…</p></div>
 <form class="card" id="form">
-<label for="name">Моё имя</label>
-<div class="f"><input id="name" autocomplete="name" maxlength="80"><button>Проверить</button></div>
-<small>Напишите так же, как в таблице. Имя сохранится на этом устройстве.</small>
+<label for="name" data-t="myName">Моё имя</label>
+<div class="f"><input id="name" autocomplete="name" maxlength="80"><button data-t="check">Проверить</button></div>
+<small data-t="nameHint">Напишите так же, как в таблице. Имя сохранится на этом устройстве.</small>
 </form>
 </main>
 <script>
@@ -56,18 +67,69 @@ const SHEET_URL = sheetId && 'https://docs.google.com/spreadsheets/d/' + sheetId
 const details = t => [...t.notes, SHEET_URL].filter(Boolean).join('\n');
 
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
-const fmt = (ms, o) => new Intl.DateTimeFormat('ru', { timeZone: TZ, ...o }).format(ms);
+const fmt = (ms, o) => new Intl.DateTimeFormat(L.locale, { timeZone: TZ, ...o }).format(ms);
 const utc = ms => new Date(ms).toISOString().replace(/[-:]|\.\d{3}/g, '');
 const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? b : c;
+
+const TEXT = {
+  et: {
+    locale: 'et', heading: 'Pühapäevased treeningud', loading: 'Laadin…',
+    myName: 'Minu nimi', check: 'Kontrolli',
+    nameHint: 'Kirjuta nimi täpselt nii, nagu see on tabelis. Nimi salvestatakse sellesse seadmesse.',
+    training: 'Treening', cancelled: 'Treening jääb ära',
+    free: (n, all) => 'Vabu kohti: ' + n + ' (kokku ' + all + ')', full: 'Vabu kohti pole', waiting: n => ', ootelistis ' + n,
+    notListed: 'Sind ei ole nimekirjas', inMain: 'Oled põhinimekirjas', inWait: n => 'Oled ootelistis, koht ' + n,
+    signUp: 'Registreeru tabelis', noSheet: 'Registreerumiseks ava tabel või see leht grupivestluses jagatud lingi kaudu.',
+    cantCome: 'Ei saa tulla? Kriipsuta oma nimi tabelis läbi, ära kustuta seda.',
+    demo: 'Demo näidisandmetega. Tabel pole veel ühendatud.', demoNote: 'Näidisteade: võta kaasa soe pusa ja vahetusjalanõud.',
+    empty: 'Uusi kuupäevi veel pole', emptyHint: 'Need ilmuvad siia kohe, kui need tabelisse lisatakse.',
+    error: 'Andmeid ei õnnestunud laadida. Kontrolli internetiühendust ja värskenda lehte', orOpen: ' või ava ', sheet: 'tabel'
+  },
+  ru: {
+    locale: 'ru', heading: 'Воскресные тренировки', loading: 'Загружаю…',
+    myName: 'Моё имя', check: 'Проверить',
+    nameHint: 'Напишите так же, как в таблице. Имя сохранится на этом устройстве.',
+    training: 'Тренировка', cancelled: 'Тренировка отменена',
+    free: (n, all) => plural(n, 'Свободно ', 'Свободны ', 'Свободно ') + n + ' ' + plural(n, 'место', 'места', 'мест') + ' из ' + all,
+    full: 'Мест нет', waiting: n => ', в очереди ' + n,
+    notListed: 'Вас нет в списке', inMain: 'Вы в основном составе', inWait: n => 'Вы в очереди, номер ' + n,
+    signUp: 'Записаться в таблице', noSheet: 'Чтобы записаться, откройте таблицу или эту страницу по ссылке из чата группы.',
+    cantCome: 'Не сможете прийти? Зачеркните своё имя в таблице, не удаляйте его.',
+    demo: 'Демо с примерными данными. Таблица ещё не подключена.', demoNote: 'Пример объявления: возьмите тёплую кофту и сменную обувь.',
+    empty: 'Новых дат пока нет', emptyHint: 'Они появятся здесь, как только их добавят в таблицу.',
+    error: 'Не удалось загрузить данные. Проверьте интернет и обновите страницу', orOpen: ' или откройте ', sheet: 'таблицу'
+  },
+  en: {
+    locale: 'en-GB', heading: 'Sunday trainings', loading: 'Loading…',
+    myName: 'My name', check: 'Check',
+    nameHint: 'Write it exactly as in the sheet. Your name is saved on this device.',
+    training: 'Training', cancelled: 'Training cancelled',
+    free: (n, all) => n + ' of ' + all + ' places free', full: 'No free places', waiting: n => ', ' + n + ' on the waiting list',
+    notListed: 'You are not on the list', inMain: 'You are on the main list', inWait: n => 'You are number ' + n + ' on the waiting list',
+    signUp: 'Sign up in the sheet', noSheet: 'To sign up, open the sheet or this page using the link from the group chat.',
+    cantCome: 'Can’t come? Strike through your name in the sheet, don’t delete it.',
+    demo: 'Demo with sample data. The sheet is not connected yet.', demoNote: 'Sample announcement: bring a warm sweater and a change of shoes.',
+    empty: 'No new dates yet', emptyHint: 'They will appear here as soon as they are added to the sheet.',
+    error: 'Could not load the data. Check your internet connection and refresh the page', orOpen: ' or open ', sheet: 'the sheet'
+  }
+};
+
+// Язык: выбранный раньше, иначе первый подходящий из настроек браузера, иначе английский
+let lang = '';
+try { lang = localStorage.getItem('lang') || ''; } catch (e) {}
+if (!Object.hasOwn(TEXT, lang)) lang = (navigator.languages || []).map(l => l.slice(0, 2).toLowerCase()).find(l => Object.hasOwn(TEXT, l)) || 'en';
+let L = TEXT[lang];
 
 function demo() {
   const d = new Date(); d.setUTCDate(d.getUTCDate() + (7 - d.getUTCDay())); d.setUTCHours(13, 30, 0, 0);
   const s = +d, w = 7 * 864e5, len = 75 * 6e4;
   return [
-    { key: 'demo1', start: s, end: s + len, title: '', capacity: 16, taken: 13, waiting: 0, notes: ['Пример объявления: возьмите тёплую кофту и сменную обувь.'], me: null },
+    { key: 'demo1', start: s, end: s + len, title: '', capacity: 16, taken: 13, waiting: 0, notes: [L.demoNote], me: null },
     { key: 'demo2', start: s + w, end: s + w + len, title: '', capacity: 16, taken: 16, waiting: 3, notes: [], me: null }
   ];
 }
+
+const summary = t => (L.training + ' ' + (t.title || '')).trim();
 
 function ics(t) {
   const esc = s => s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
@@ -75,71 +137,92 @@ function ics(t) {
   const fold = s => Array.from(s).reduce((a, ch) => { if (a[a.length - 1].length >= 35) a.push(' '); a[a.length - 1] += ch; return a; }, ['']).join('\r\n');
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//sunday-trainings//RU', 'BEGIN:VEVENT',
     'UID:' + t.key + '@sunday-trainings', 'DTSTAMP:' + utc(Date.now()), 'DTSTART:' + utc(t.start), 'DTEND:' + utc(t.end),
-    'SUMMARY:' + esc('Тренировка ' + (t.title || '')).trim(), 'DESCRIPTION:' + esc(details(t)),
-    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Тренировка', 'TRIGGER:-PT2H', 'END:VALARM',
+    'SUMMARY:' + esc(summary(t)), 'DESCRIPTION:' + esc(details(t)),
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + L.training, 'TRIGGER:-PT2H', 'END:VALARM',
     'END:VEVENT', 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
 }
 
 function card(t) {
   const c = el('section', 'card');
   c.append(el('h2', '', fmt(t.start, { day: 'numeric', month: 'long' })));
-  if (t.cancelled) { c.append(el('p', 'count', 'Тренировка отменена')); return c; }
+  if (t.cancelled) { c.append(el('p', 'count', L.cancelled)); return c; }
   const hm = { hour: '2-digit', minute: '2-digit' };
   c.append(el('p', 'sub', fmt(t.start, { weekday: 'long' }) + ', ' + fmt(t.start, hm) + '–' + fmt(t.end, hm) + (t.title ? ' · ' + t.title : '')));
   const free = t.capacity - t.taken;
-  let line = free > 0 ? plural(free, 'Свободно ', 'Свободны ', 'Свободно ') + free + ' ' + plural(free, 'место', 'места', 'мест') + ' из ' + t.capacity : 'Мест нет';
-  if (t.waiting) line += ', в очереди ' + t.waiting;
+  let line = free > 0 ? L.free(free, t.capacity) : L.full;
+  if (t.waiting) line += L.waiting(t.waiting);
   c.append(el('p', 'count', line));
   const s = el('div', 'slots'); s.setAttribute('aria-hidden', 'true');
   for (let i = 0; i < t.capacity; i++) s.append(el('i', i < t.taken ? 'on' : ''));
   c.append(s);
   t.notes.forEach(n => c.append(el('p', 'note', n)));
-  if (input.value.trim() && API_URL) c.append(el('p', 'me', !t.me ? 'Вас нет в списке' : t.me.list === 'main' ? 'Вы в основном составе' : 'Вы в очереди, номер ' + t.me.place));
+  if (input.value.trim() && API_URL) c.append(el('p', 'me', !t.me ? L.notListed : t.me.list === 'main' ? L.inMain : L.inWait(t.me.place)));
   const r = el('div', 'row');
   if (SHEET_URL) {
-    const sign = el('a', 'b p', 'Записаться в таблице'); sign.href = SHEET_URL; sign.target = '_blank'; sign.rel = 'noopener';
+    const sign = el('a', 'b p', L.signUp); sign.href = SHEET_URL; sign.target = '_blank'; sign.rel = 'noopener';
     r.append(sign);
   }
   const g = el('a', 'b', 'Google Calendar'); g.target = '_blank'; g.rel = 'noopener';
-  g.href = 'https://calendar.google.com/calendar/render?' + new URLSearchParams({ action: 'TEMPLATE', text: ('Тренировка ' + (t.title || '')).trim(), dates: utc(t.start) + '/' + utc(t.end), details: details(t) });
+  g.href = 'https://calendar.google.com/calendar/render?' + new URLSearchParams({ action: 'TEMPLATE', text: summary(t), dates: utc(t.start) + '/' + utc(t.end), details: details(t) });
   const a = el('a', 'b', 'Apple / .ics'); a.download = 'trenirovka.ics';
   a.href = URL.createObjectURL(new Blob([ics(t)], { type: 'text/calendar' }));
   r.append(g, a); c.append(r);
-  if (!SHEET_URL) c.append(el('small', '', 'Чтобы записаться, откройте таблицу или эту страницу по ссылке из чата группы.'));
-  c.append(el('small', '', 'Не сможете прийти? Зачеркните своё имя в таблице, не удаляйте его.'));
+  if (!SHEET_URL) c.append(el('small', '', L.noSheet));
+  c.append(el('small', '', L.cantCome));
   return c;
+}
+
+// null = ещё грузится, 'error' = ошибка, иначе список тренировок
+let state = null;
+
+function render() {
+  document.documentElement.lang = lang;
+  document.title = L.heading;
+  document.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === lang));
+  document.querySelectorAll('[data-t]').forEach(n => { n.textContent = L[n.dataset.t]; });
+  if (!state) return;
+  list.replaceChildren();
+  if (state === 'error') {
+    const p = el('p', 'card', L.error);
+    if (SHEET_URL) { const a = el('a', '', L.sheet); a.href = SHEET_URL; p.append(L.orOpen, a); }
+    p.append('.'); list.append(p);
+    return;
+  }
+  const items = API_URL ? state : demo();
+  if (!API_URL) list.append(el('p', 'sub', L.demo), el('br'));
+  if (!items.length) {
+    const c = el('section', 'card');
+    c.append(el('h2', '', L.empty), el('p', 'sub', L.emptyHint));
+    list.append(c);
+  }
+  items.forEach(t => list.append(card(t)));
 }
 
 async function load() {
   try {
-    let items;
-    if (!API_URL) items = demo();
-    else {
+    if (API_URL) {
       const res = await fetch(API_URL + '?name=' + encodeURIComponent(input.value.trim()));
       const data = await res.json();
       if (!data.ok) throw new Error('api');
-      items = data.trainings;
-    }
-    list.replaceChildren();
-    if (!API_URL) list.append(el('p', 'sub', 'Демо с примерными данными. Таблица ещё не подключена.'), el('br'));
-    if (!items.length) {
-      const c = el('section', 'card');
-      c.append(el('h2', '', 'Новых дат пока нет'), el('p', 'sub', 'Они появятся здесь, как только их добавят в таблицу.'));
-      list.append(c);
-    }
-    items.forEach(t => list.append(card(t)));
-  } catch (e) {
-    const p = el('p', 'card', 'Не удалось загрузить данные. Проверьте интернет и обновите страницу' + (SHEET_URL ? ' или откройте ' : '.'));
-    if (SHEET_URL) { const a = el('a', '', 'таблицу'); a.href = SHEET_URL; p.append(a, '.'); }
-    list.replaceChildren(p);
-  }
+      state = data.trainings;
+    } else state = [];
+  } catch (e) { state = 'error'; }
+  render();
 }
+document.getElementById('lang').addEventListener('click', e => {
+  const b = e.target.closest('[data-lang]');
+  if (!b) return;
+  lang = b.dataset.lang; L = TEXT[lang];
+  try { localStorage.setItem('lang', lang); } catch (e) {}
+  render();
+});
 document.getElementById('form').addEventListener('submit', e => {
   e.preventDefault();
   try { localStorage.setItem('name', input.value.trim()); } catch (e) {}
   load();
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+render();
 load();
 </script>
 </body>

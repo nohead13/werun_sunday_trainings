@@ -1,58 +1,59 @@
-# Воскресные тренировки
+# Sunday trainings
 
-Веб-страница и скрипт поверх общей Google-таблицы записи на тренировки. Таблица остаётся основным местом записи: люди пользуются ею как раньше.
+A web page and a script on top of a shared Google Sheet used to sign up for trainings. The sheet remains the main place to sign up: people keep using it as before.
 
-Таблица: `WERUN SUNDAY TRAININGS`. Ссылки и ID в репозитории нет, он публичный: ID хранится в Script Properties, а участники получают его в личной ссылке на страницу. Владелец таблицы — организатор, не автор проекта.
+Sheet: `WERUN SUNDAY TRAININGS`. This repository is public, so it contains neither the link nor the ID: the ID is stored in Script Properties, and participants receive it in a personal link to the page. The sheet belongs to the organiser, not to the author of this project.
 
-## Состояние
+## Status
 
-| Функция | Статус |
+| Feature | Status |
 |---|---|
-| Страница: даты, свободные места, очередь, объявления, «моё место» | готово, не подключено к таблице |
-| Календарь: ссылка Google Calendar и файл .ics | готово |
-| Письма админу об изменениях | готово, не запущено |
-| Автозапись админа под флагом | готово, выключена |
-| Push-уведомления для всех | не начато |
-| Подписка на календарь | не начато |
+| Page: dates, free places, waiting list, announcements, "my place" | done, not connected to the sheet |
+| Page in Estonian, Russian and English | done |
+| Calendar: Google Calendar link and .ics file | done |
+| Emails to the admin about changes | done, not running yet |
+| Automatic sign-up for the admin, behind a flag | done, off |
+| Push notifications for everyone | not started |
+| Calendar subscription | not started |
 
-Тесты проверяют логику на имитации таблицы. На живой таблице скрипт ещё не запускался.
+The tests check the logic against a simulated sheet. The script has not been run on the live sheet yet.
 
-## Структура
-
-```
-index.html                 страница, один файл без сборки; для GitHub Pages
-apps-script/Code.gs        чтение таблицы, API, письма, автозапись
-apps-script/appsscript.json  настройки проекта Apps Script
-test/logic.test.js         тесты логики, Node.js без зависимостей
-```
-
-Как это связано:
+## Structure
 
 ```
-Google-таблица <-- Apps Script --> doGet: JSON --> index.html
-                        |
-                        +-- tick каждые 5 минут --> письма админу
-                                                --> автозапись (если включена)
+index.html                   the page, a single file with no build step; for GitHub Pages
+apps-script/Code.gs          sheet reading, API, emails, automatic sign-up
+apps-script/appsscript.json  Apps Script project settings
+test/logic.test.js           logic tests, Node.js with no dependencies
 ```
 
-## Правила таблицы
+How it fits together:
 
-Это главное, что нельзя сломать.
+```
+Google Sheet <--> Apps Script --> doGet: JSON --> index.html
+                       |
+                       +-- tick every 5 minutes --> emails to the admin
+                                                --> automatic sign-up (if enabled)
+```
 
-1. Один лист — один месяц (`Dets 26`, `Nov 26`). Новые листы стоят первыми; скрипт смотрит первые 3.
-2. Строка заголовков — та, где есть ячейка `nr`. Её номер на разных листах разный.
-3. Одна колонка — одна тренировка. Заголовок вида ` P 27.12.2026 15:30-17:30 "HO-HO-HO! WOD"`: дата, время, необязательное название.
-4. Мест 16. Строка `OOTELIST: 17` начинает лист ожидания. Вместимость считается по положению этой строки, число 16 в код не зашито.
-5. **Отменённая запись не удаляется, а зачёркивается.** Зачёркнутые не считаются, строка остаётся.
-6. Основной состав — первые 16 незачёркнутых имён сверху вниз. Остальные — очередь. При зачёркивании все ниже сдвигаются на место вперёд, ячейки никто не переносит.
-7. Отменивший может записаться снова ниже. Считается новая запись.
-8. `TRENNI EI TOIMU` в колонке или заголовке — тренировка отменена.
-9. Объявления (одежда, еда) пишут в колонке без даты справа от списка. Скрипт берёт оттуда незачёркнутый текст длиннее 10 символов и показывает у всех дат листа: по таблице не видно, к какой он относится.
-10. Время — `Europe/Tallinn`.
+## Sheet rules
+
+This is the most important part, and it must not be broken.
+
+1. One tab is one month (`Dets 26`, `Nov 26`). New tabs come first; the script looks at the first 3.
+2. The header row is the one with a `nr` cell. Its row number differs between tabs.
+3. One column is one training. The header looks like ` P 27.12.2026 15:30-17:30 "HO-HO-HO! WOD"`: date, time, optional title.
+4. There are 16 places. The `OOTELIST: 17` row starts the waiting list. Capacity is worked out from the position of that row; the number 16 is not hard-coded.
+5. **A cancelled sign-up is struck through, not deleted.** Struck-through names are not counted, and the row stays.
+6. The main list is the first 16 names that are not struck through, from top to bottom. The rest are the waiting list. When a name is struck through, everyone below moves up one place; nobody moves any cells.
+7. Someone who cancelled can sign up again further down. The new entry is the one that counts.
+8. `TRENNI EI TOIMU` in the column or header means the training is cancelled.
+9. Announcements (clothing, food) are written in a column without a date, to the right of the list. The script takes text there that is longer than 10 characters and not struck through, and shows it for every date on the tab: the sheet does not say which date it belongs to.
+10. The time zone is `Europe/Tallinn`.
 
 ## API
 
-`GET <адрес>/exec?name=Имя`, параметр `name` необязателен. Только чтение, ответ кешируется на 60 секунд.
+`GET <address>/exec?name=Name`; the `name` parameter is optional. Read-only; the sheet data is cached for 60 seconds.
 
 ```json
 {
@@ -66,64 +67,64 @@ Google-таблица <-- Apps Script --> doGet: JSON --> index.html
     "capacity": 16,
     "taken": 16,
     "waiting": 6,
-    "notes": ["текст объявления"],
+    "notes": ["announcement text"],
     "me": { "list": "wait", "place": 1 }
   }]
 }
 ```
 
-- `start` и `end` — миллисекунды Unix. Прошедшие тренировки не отдаются.
-- `me` равно `null`, если имя не передано или действующей записи нет; `list` — `main` или `wait`.
-- При ошибке приходит `{"ok": false}`.
-- Имена участников API не отдаёт. Так должно остаться: страница открыта всем.
+- `start` and `end` are Unix milliseconds. Past trainings are not returned.
+- `me` is `null` if no name was given or there is no active sign-up; `list` is `main` or `wait`.
+- On error the response is `{"ok": false}`.
+- The API does not return participants' names. It must stay that way: the page is open to everyone.
 
-## Настройки скрипта
+## Script settings
 
 Project Settings → Script Properties:
 
-| Свойство | Значение |
+| Property | Value |
 |---|---|
-| `SPREADSHEET_ID` | ID таблицы, обязательно; часть её адреса между `/d/` и `/edit` |
-| `ADMIN_NAME` | имя, под которым записывается админ; без него автозапись не работает |
-| `ADMIN_ALIASES` | другие написания имени через запятую, необязательно |
-| `FEATURE_AUTO_REGISTER` | `true` включает автозапись, всё остальное выключает |
-| `STATE` | служебное, скрипт ведёт сам; руками не менять |
+| `SPREADSHEET_ID` | sheet ID, required; the part of its address between `/d/` and `/edit` |
+| `ADMIN_NAME` | the name the admin signs up with; automatic sign-up does not work without it |
+| `ADMIN_ALIASES` | other spellings of the name, comma-separated, optional |
+| `FEATURE_AUTO_REGISTER` | `true` turns automatic sign-up on, anything else turns it off |
+| `STATE` | internal, maintained by the script; do not edit by hand |
 
-## Автозапись
+## Automatic sign-up
 
-Только для админа. Выполняется таймером в его аккаунте; ни на странице, ни в API её нет.
+For the admin only. It is run by a timer in the admin's account; it is not available on the page or in the API.
 
-- Дописывает имя в строку сразу после последней занятой, поэтому очередь не обходит.
-- Не трогает чужие ячейки, пустые строки выше и зачёркнутые записи.
-- Если имя админа уже было в списке, а потом зачёркнуто или стёрто, на эту дату больше не записывает.
-- Останавливается за 3 часа до начала (`AUTO_CUTOFF_HOURS`).
-- Перед записью перечитывает колонку; если имена изменились, ждёт следующего запуска.
+- Adds the name to the row right after the last used one, so it does not jump the queue.
+- Does not touch other people's cells, empty rows above, or struck-through entries.
+- If the admin's name was already on the list and was then struck through or erased, it does not sign up for that date again.
+- Stops 3 hours before the start (`AUTO_CUTOFF_HOURS`).
+- Re-reads the column before writing; if the names have changed, it waits for the next run.
 
-Перед включением нужно согласие организатора.
+Get the organiser's consent before turning it on.
 
-## Запуск
+## Setup
 
-Нужны VS Code и Node.js.
+You need VS Code and Node.js.
 
-### Проверить локально
+### Check locally
 
 ```
 node test/logic.test.js
 ```
 
-`index.html` открывается прямо в браузере. Пока `API_URL` пуст, страница показывает демо.
+`index.html` opens directly in a browser. While `API_URL` is empty, the page shows a demo.
 
-### Скрипт
+### Script
 
-1. Создать пустой проект на script.google.com. Скопировать Script ID из Project Settings.
-2. Включить Google Apps Script API: script.google.com/home/usersettings.
-3. Создать в корне файл `.clasp.json`:
+1. Create an empty project at script.google.com. Copy the Script ID from Project Settings.
+2. Turn on the Google Apps Script API: script.google.com/home/usersettings.
+3. Create a `.clasp.json` file in the root folder:
 
    ```json
-   { "scriptId": "СЮДА_ID", "rootDir": "apps-script" }
+   { "scriptId": "YOUR_ID_HERE", "rootDir": "apps-script" }
    ```
 
-4. Отправить код:
+4. Push the code:
 
    ```
    npm install -g @google/clasp
@@ -131,35 +132,37 @@ node test/logic.test.js
    clasp push
    ```
 
-   Без clasp можно просто вставить `Code.gs` в редактор на сайте.
-5. В редакторе Apps Script добавить свойства из таблицы выше, запустить функцию `setup` и разрешить доступ. Она создаёт таймер на 5 минут; повторный запуск дубликатов не создаёт.
-6. Deploy → New deployment → Web app. Execute as: **Me**. Who has access: **Anyone**. Скопировать адрес `/exec`.
+   Without clasp, you can simply paste `Code.gs` into the online editor.
+5. In the Apps Script editor, add the properties from the table above, run the `setup` function and grant access. It creates a 5-minute timer; running it again does not create duplicates.
+6. Deploy → New deployment → Web app. Execute as: **Me**. Who has access: **Anyone**. Copy the `/exec` address.
 
-После правок: `clasp push`, затем Manage deployments → Edit → New version. Адрес при этом не меняется. Таймер берёт новый код сразу, а `/exec` — только после новой версии.
+After changes: `clasp push`, then Manage deployments → Edit → New version. The address stays the same. The timer picks up new code immediately, but `/exec` only does so after a new version.
 
-### Страница
+### Page
 
-1. Вставить адрес `/exec` в `API_URL` в `index.html`.
-2. Опубликовать `index.html` на GitHub Pages.
-3. Разослать участникам ссылку вида `https://АДРЕС-СТРАНИЦЫ/#s=ID_ТАБЛИЦЫ`. Страница запомнит ID на устройстве и покажет кнопку записи. Без него видны даты и места, но не ссылка на таблицу. Часть после `#` на сервер не отправляется.
+The texts are in the `TEXT` object in `index.html`. The page picks Estonian, Russian or English from the browser settings, falls back to English, and remembers a manual choice. Training titles and announcements are shown as written in the sheet.
 
-## Безопасность
+1. Put the `/exec` address in `API_URL` in `index.html`.
+2. Publish `index.html` on GitHub Pages.
+3. Send participants a link in the form `https://PAGE-ADDRESS/#s=SHEET_ID`. The page remembers the ID on the device and shows the sign-up button. Without it, dates and places are visible, but the link to the sheet is not. The part after `#` is not sent to the server.
 
-- Не коммитить `.clasprc.json`: в нём доступ к аккаунту Google. Он уже в `.gitignore`, как и `.clasp.json`.
-- Не вписывать ID или ссылку на таблицу в код, README, тесты и коммиты. Ссылку с `#s=` не публиковать: если таблицу может править любой по ссылке, она даёт эту возможность каждому, кто её получит.
-- Тексты объявлений API отдаёт всем. Если в них будет ссылка на таблицу, она станет публичной.
-- `doGet` не должен ничего записывать: его может вызвать кто угодно.
+## Security
 
-## Что дальше
+- Do not commit `.clasprc.json`: it contains access to a Google account. It is already in `.gitignore`, as is `.clasp.json`.
+- Do not put the sheet's ID or link in code, the README, tests or commits. Do not publish the `#s=` link: if anyone with the link can edit the sheet, it gives that ability to everyone who receives it.
+- The API returns announcement texts to everyone. If one contains a link to the sheet, that link becomes public.
+- `doGet` must not write anything: anyone can call it.
 
-1. Подключить к живой таблице и сверить числа с ней. Январского листа на 28.12.2026 ещё нет, до его появления страница покажет «Новых дат пока нет».
-2. Договориться с организатором о постоянной ячейке для объявлений.
-3. Push для всех: манифест, service worker и сервис рассылки (OneSignal или Firebase). На iPhone push работает только после добавления страницы на экран «Домой».
-4. Подписка на календарь: отдельный адрес, отдающий .ics с тренировками человека.
+## Next steps
 
-## Известные ограничения
+1. Connect to the live sheet and check the numbers against it. As of 28.12.2026 there is no January tab yet; until it appears, the page will say "No new dates yet".
+2. Agree with the organiser on a fixed cell for announcements.
+3. Push for everyone: a manifest, a service worker and a delivery service (OneSignal or Firebase). On iPhone, push works only after the page has been added to the Home Screen.
+4. Calendar subscription: a separate address that returns an .ics with a person's trainings.
 
-- Имя сверяется без учёта регистра, лишних пробелов и ё/е. `Asmik` и `Асмик` считаются разными людьми.
-- Имя, зачёркнутое частично, считается действующим.
-- Два человека могут писать в таблицу одновременно. Повторная проверка перед записью сильно снижает риск, но не убирает его полностью.
-- Когда есть очередь, письма «освободилось место» нет: место сразу достаётся первому в ней.
+## Known limitations
+
+- Names are compared ignoring case, extra spaces and the ё/е difference. `Asmik` and `Асмик` are treated as different people.
+- A partly struck-through name counts as active.
+- Two people can write to the sheet at the same time. Re-checking before writing greatly reduces the risk but does not remove it completely.
+- When there is a waiting list, no "a place is free" email is sent: the place goes straight to the first person in the queue.
