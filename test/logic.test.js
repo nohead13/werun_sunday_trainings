@@ -22,7 +22,7 @@ const web=(url,o)=>{if(url.includes('accounts:lookup')){const [p,id]=JSON.parse(
  const k=url.split('/documents/')[1];if(k.startsWith('users?'))return reply(200,{documents:Object.keys(db).filter(x=>x.startsWith('users/')).map(x=>({name:'p/documents/'+x,...db[x]}))});if(o.method==='patch'){if(dbFail)return reply(500,{});db[k]=JSON.parse(o.payload);return reply(200,{})}
  return db[k]?reply(200,db[k]):reply(404,{})};
 const post=(token,action,x)=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({token,action,...x})}}));
-const ctx={console,UrlFetchApp:{fetch:web},ScriptApp:{getOAuthToken:()=>'t'},JSON,Date:D,Math,String,
+const ctx={console,UrlFetchApp:{fetch:web,fetchAll:l=>l.map(r=>web(r.url,r))},ScriptApp:{getOAuthToken:()=>'t'},JSON,Date:D,Math,String,
  SpreadsheetApp:{openById:id=>{if(id!=='log')return{getSheets:()=>[sheet]};if(logFail)throw new Error('log');return book},create:()=>{books++;tabs={Sheet1:[]};return book},flush(){}},
  CacheService:{getScriptCache:()=>({get:k=>/^(join|invite)_/.test(k)?cache[k]||null:null,put:(k,v)=>cache[k]=v,remove(){}})},
  LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},

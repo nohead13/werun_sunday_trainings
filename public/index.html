@@ -132,6 +132,9 @@ main{max-width:1560px}
 #list .slots{gap:4px}
 #list .slots i{font-size:clamp(9px,.85vw,13px);letter-spacing:-.02em}
 }
+/* поверх страницы, чтобы карточки не прыгали, когда строка появляется и исчезает */
+#fresh{position:fixed;z-index:1;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:12px;width:max-content;max-width:calc(100vw - 32px);box-sizing:border-box;padding:10px 16px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);box-shadow:0 4px 16px rgb(0 0 0/.35)}
+#fresh[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -149,6 +152,7 @@ main{max-width:1560px}
 </div>
 </header>
 <p id="status" class="sr" role="status"></p>
+<div id="fresh" hidden></div>
 <div id="list"><p class="sub" data-t="loading">Загружаю…</p></div>
 <div id="account"></div>
 <form class="card" id="form">
@@ -184,6 +188,7 @@ const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 
 const TEXT = {
   et: {
     locale: 'et',
+    refreshing: 'Uuendan…', oldData: d => 'Uuendamine ei õnnestunud. Andmed seisuga ' + d + '.',
     toCalendar: 'Saada kalendri jaoks e-kiri', sending: 'Saadan…', mailSent: m => 'Kiri saadeti aadressile ' + m + '. Ava kiri ja lisa treening kalendrisse.',
     noTraining: 'Trenni ei toimu', offText: 'Tekst tabelis',
     mails: 'Kirjad', notify: 'Sain ootelistist koha', news: 'Uued kuupäevad ja muudatused',
@@ -216,6 +221,7 @@ const TEXT = {
   },
   ru: {
     locale: 'ru',
+    refreshing: 'Обновляю…', oldData: d => 'Не удалось обновить. Данные на ' + d + '.',
     toCalendar: 'Прислать в календарь', sending: 'Отправляю…', mailSent: m => 'Письмо отправлено на ' + m + '. Откройте письмо и добавьте тренировку в календарь.',
     noTraining: 'Тренировки не будет', offText: 'Текст в таблице',
     mails: 'Письма', notify: 'Мне досталось место из очереди', news: 'Новые даты и изменения',
@@ -249,6 +255,7 @@ const TEXT = {
   },
   en: {
     locale: 'en-GB',
+    refreshing: 'Updating…', oldData: d => 'Could not update. Data as of ' + d + '.',
     toCalendar: 'Email me the calendar event', sending: 'Sending…', mailSent: m => 'The email was sent to ' + m + '. Open the email and add the training to your calendar.',
     noTraining: 'No training', offText: 'Text in the sheet',
     mails: 'Emails', notify: 'I got a place from the waiting list', news: 'New dates and changes',
@@ -337,17 +344,20 @@ let session = null;          // ответ сервера вошедшему: { 
 const mailed = new Set();    // даты, для которых письмо с событием уже отправлено
 let signedIn = false, busy = '', authFailed = false; // busy = где идёт запрос
 let webSignup = false;       // включена ли запись через страницу
+let stale = false, failed = false, shownAt = 0; // данные ещё не подтверждены; обновить не вышло; от какого они времени
 let problem = null;          // { at: где показать, text: () => текст на текущем языке }
 const picked = {}, draft = {}; // отмеченные люди по датам и недописанный текст полей
 let ref = (location.hash.match(/^#ref=([a-f0-9]{32})$/) || [])[1] || '';
 try { if (ref) localStorage.setItem('ref', ref); else ref = localStorage.getItem('ref') || ''; } catch (e) {}
 
 const member = () => !!(session && session.member);
+// Показаны прошлые данные: менять запись можно только после ответа сервера
+const locked = () => !!busy || (stale && member());
 const canSignUp = () => member() && session.signup;
 const same = (a, b) => a.toLowerCase().replace(/ё/g, 'е') === b.toLowerCase().replace(/ё/g, 'е');
 
 function button(text, run, cls) {
-  const b = el('button', cls, text); b.type = 'button'; b.disabled = !!busy; b.onclick = run; return b;
+  const b = el('button', cls, text); b.type = 'button'; b.disabled = locked(); b.onclick = run; return b;
 }
 function field(id, text, max) {
   const d = el('div', 'field'), l = el('label', '', text), i = el('input');
@@ -375,13 +385,35 @@ function showProblem(at, box) {
   const p = el('p', 'err', problem.text()); p.setAttribute('role', 'alert'); box.append(p);
 }
 
+// Последний ответ хранится на устройстве, чтобы при следующем открытии список появился сразу.
+// uid '' = открытые данные без имён; данные участника стираются при выходе.
+function remember(uid, data) {
+  stale = failed = false; shownAt = Date.now();
+  try { localStorage.setItem('last', JSON.stringify({ uid, at: shownAt, data })); } catch (e) {}
+}
+function forget() { try { localStorage.removeItem('last'); } catch (e) {} }
+function recall() {
+  try {
+    const x = JSON.parse(localStorage.getItem('last'));
+    if (!x || !API_URL || Date.now() - x.at > 7 * 864e5 || (x.uid && !FIREBASE)) return;
+    const now = x.data.trainings.filter(t => t.end > Date.now());
+    if (!now.length) return;
+    x.data.trainings = state = now; webSignup = x.data.signup; stale = true; shownAt = x.at;
+    if (x.uid) { session = x.data; signedIn = true; who = x.uid; }
+  } catch (e) { forget(); }
+}
+let who = ''; // чьи данные в session
+
 async function ask(action, extra) {
-  const token = await auth.currentUser().getIdToken();
+  const user = auth.currentUser(), token = await user.getIdToken();
   // Без заголовка Content-Type: Apps Script не отвечает на предварительные CORS-запросы
   const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ token, action, lang, ...extra }) });
   const data = await res.json();
+  const now = auth.currentUser();
+  if (!now || now.uid !== user.uid) throw { error: 'auth' }; // пока ждали ответ, вошёл другой или вышли
   if (!data.ok) throw data;
-  session = data; state = data.trainings; webSignup = data.signup;
+  session = data; state = data.trainings; webSignup = data.signup; who = user.uid;
+  if (data.member) remember(who, data); else { stale = failed = false; forget(); }
 }
 
 async function act(at, action, extra) {
@@ -391,7 +423,7 @@ async function act(at, action, extra) {
   try { await ask(action, extra); }
   catch (e) {
     ok = false;
-    problem = { at, text: () => { const m = L.errors[e.error] || L.errors.error; return typeof m === 'function' ? m(e.name || '') : m; } };
+    problem = { at, code: e.error, text: () => { const m = L.errors[e.error] || L.errors.error; return typeof m === 'function' ? m(e.name || '') : m; } };
   }
   busy = ''; render();
   if (ok && action !== 'me') document.getElementById('status').textContent = L.done;
@@ -471,7 +503,7 @@ function adminCard() {
   months.forEach(m => {
     const o = el('option', '', fmt(Date.parse(m + '-15T12:00:00Z'), { month: 'long', year: 'numeric' })); o.value = m; o.selected = m === plan.month; s.append(o);
   });
-  s.disabled = !!busy;
+  s.disabled = locked();
   s.onchange = () => { plan = { month: s.value, rows: sundays(s.value) }; render(); };
   f.append(l, s); c.append(f);
   if (exists) c.append(el('small', '', L.monthExists));
@@ -479,7 +511,7 @@ function adminCard() {
   plan.rows.forEach((row, i) => {
     const li = el('li');
     const input = (type, key, name) => {
-      const n = el('input'); n.type = type; n.id = 'plan-' + key + i; n.value = row[key]; n.required = true; n.disabled = !!busy;
+      const n = el('input'); n.type = type; n.id = 'plan-' + key + i; n.value = row[key]; n.required = true; n.disabled = locked();
       n.setAttribute('aria-label', name + ' ' + (i + 1)); n.onchange = () => { row[key] = n.value; };
       if (type === 'date') { n.min = plan.month + '-01'; n.max = iso(new Date(Date.UTC(+plan.month.slice(0, 4), +plan.month.slice(5), 0))); }
       return n;
@@ -489,7 +521,7 @@ function adminCard() {
     if (row.off) {
       const n = input('text', 'text', L.offText); n.maxLength = 60; n.className = 'wide'; li.append(n);
     } else li.append(input('time', 'from', L.from), el('span', '', '–'), input('time', 'to', L.to));
-    const l = el('label', 'tick wide'), k = el('input'); k.type = 'checkbox'; k.id = 'plan-off' + i; k.checked = !!row.off; k.disabled = !!busy;
+    const l = el('label', 'tick wide'), k = el('input'); k.type = 'checkbox'; k.id = 'plan-off' + i; k.checked = !!row.off; k.disabled = locked();
     k.onchange = () => { row.off = k.checked; row.text = row.text || 'TRENNI EI TOIMU'; render(); };
     l.append(k, L.noTraining); li.append(l); ul.append(li);
   });
@@ -498,11 +530,11 @@ function adminCard() {
     const last = plan.rows[plan.rows.length - 1];
     plan.rows.push({ date: '', from: last ? last.from : '15:30', to: last ? last.to : '16:45' }); render();
   });
-  add.disabled = !!busy || plan.rows.length >= 15;
+  add.disabled = locked() || plan.rows.length >= 15;
   const go = button(busy === 'admin' ? L.saving : exists ? L.addDates : L.createMonth, async () => {
     if (await act('admin', 'dates', { month: plan.month, dates: plan.rows.map(r => r.off ? { date: r.date, off: r.text } : { date: r.date, from: r.from, to: r.to }) })) { plan = null; closeScreen(); }
   }, 'p');
-  go.disabled = !!busy || !plan.rows.length;
+  go.disabled = locked() || !plan.rows.length;
   const r = el('div', 'row'); r.append(add); c.append(r); go.style.marginTop = '12px'; c.append(go);
   showProblem('admin', c);
   return c;
@@ -536,11 +568,11 @@ function people(c, t) {
         next++;
         mark.textContent = next <= t.capacity ? L.wouldMain : L.wouldWait(next - t.capacity);
       });
-      go.textContent = busy === t.key ? L.saving : L.going(chosen().length); go.disabled = !!busy || !chosen().length;
+      go.textContent = busy === t.key ? L.saving : L.going(chosen().length); go.disabled = locked() || !chosen().length;
     };
     rest.forEach(n => {
       const li = el('li'), l = el('label'), i = el('input'), s = el('span', '', n), mark = el('span');
-      i.type = 'checkbox'; i.id = t.key + '/' + n; i.checked = set.has(n); i.disabled = !!busy;
+      i.type = 'checkbox'; i.id = t.key + '/' + n; i.checked = set.has(n); i.disabled = locked();
       i.onchange = () => { if (i.checked) set.add(n); else set.delete(n); update(); };
       s.append(mark); marks.push([n, mark]); l.append(i, s); li.append(l); ul.append(li);
     });
@@ -554,7 +586,8 @@ function people(c, t) {
 // Экраны открываются по адресам #profile и #month, поэтому работает и кнопка «Назад» телефона
 const inProfile = () => member() && location.hash === '#profile';
 const inMonth = () => !!(session && session.admin) && location.hash === '#month';
-function backButton() { const b = button('← ' + L.back, closeScreen); b.id = 'back'; return b; }
+function signOutButton() { const b = button(L.signOut, () => auth.signOut()); b.disabled = !!busy; return b; }
+function backButton() { const b = button('← ' + L.back, closeScreen); b.id = 'back'; b.disabled = !!busy; return b; }
 function closeScreen() {
   history.replaceState(null, '', location.pathname); render(); scrollTo(0, 0);
 }
@@ -576,13 +609,13 @@ function account() {
     c.append(el('p', 'sub', L.signInHint), el('br'), button(L.signIn, signIn, 'p'));
   } else if (!session) {
     if (busy || !problem) c.append(el('p', 'sub', L.loading));
-    else { const r = el('div', 'row'); r.append(button(L.retry, load)); showProblem('account', c); c.append(r, button(L.signOut, () => auth.signOut())); return; }
+    else { const r = el('div', 'row'); r.append(button(L.retry, load)); showProblem('account', c); c.append(r, signOutButton()); return; }
   } else if (!member()) {
     if (draft.joinName == null) draft.joinName = (auth.currentUser().displayName || '').slice(0, 40); // имя из Google, можно исправить
     const f = el('form'); f.append(el('h3', '', L.joinTitle), field('joinName', L.joinName, 40));
     if (session.needCode === false) { /* доступ открыт, код не нужен */ }
     else if (ref) f.append(el('small', '', L.invited)); else f.append(field('joinCode', L.code, 40));
-    const b = el('button', 'p', busy ? L.saving : L.join); b.disabled = !!busy; b.style.marginTop = '16px'; f.append(b);
+    const b = el('button', 'p', busy ? L.saving : L.join); b.disabled = locked(); b.style.marginTop = '16px'; f.append(b);
     f.onsubmit = async e => {
       e.preventDefault();
       const ok = await act('account', 'join', { name: draft.joinName || '', code: draft.joinCode || '', ref });
@@ -600,14 +633,14 @@ function account() {
     title.append(person(p.name, p.photo && google).firstChild, L.profile);
     c.append(backButton(), title);
     const f1 = el('form'), d1 = field('myName', L.myName, 40), row1 = el('div', 'f'); row1.append(d1.querySelector('input'));
-    const b1 = el('button', '', L.rename); b1.disabled = !!busy; row1.append(b1); d1.append(row1); f1.append(d1);
+    const b1 = el('button', '', L.rename); b1.disabled = locked(); row1.append(b1); d1.append(row1); f1.append(d1);
     f1.onsubmit = async e => { e.preventDefault(); if (await save(draft.myName, p.people)) { draft.myName = session.profile.name; saved = true; render(); saved = false; } };
     c.append(f1);
     if (saved) c.append(el('p', 'sub', L.done + ' ✓'));
     if (google) {
       const set = el('fieldset', 'pick'); set.append(el('legend', '', L.icon));
       [[false, L.useInitials], [true, L.usePhoto]].forEach(([on, text]) => {
-        const l = el('label'), i = el('input'); i.type = 'radio'; i.name = 'icon'; i.id = 'icon-' + on; i.checked = !!p.photo === on; i.disabled = !!busy;
+        const l = el('label'), i = el('input'); i.type = 'radio'; i.name = 'icon'; i.id = 'icon-' + on; i.checked = !!p.photo === on; i.disabled = locked();
         i.onchange = () => act('account', 'profile', { name: p.name, people: p.people, photo: on });
         l.append(i, person(p.name, on && google).firstChild, text); set.append(l);
       });
@@ -615,7 +648,7 @@ function account() {
     }
     const mails = el('h3', '', L.mails); mails.style.marginTop = '26px'; c.append(mails);
     [['notify', L.notify], ['news', L.news]].forEach(([key, text]) => {
-      const l = el('label', 'tick'), i = el('input'); i.type = 'checkbox'; i.id = key; i.checked = p[key] !== false; i.disabled = !!busy;
+      const l = el('label', 'tick'), i = el('input'); i.type = 'checkbox'; i.id = key; i.checked = p[key] !== false; i.disabled = locked();
       i.onchange = () => act('account', 'profile', { name: p.name, people: p.people, [key]: i.checked });
       l.append(i, text); c.append(l);
     });
@@ -628,7 +661,7 @@ function account() {
     c.append(ul);
     if (p.people.length + 1 < p.max) {
       const f2 = el('form'), d2 = field('newPerson', L.newPerson, 40), row2 = el('div', 'f'); row2.append(d2.querySelector('input'));
-      const b2 = el('button', '', L.add); b2.disabled = !!busy; row2.append(b2); d2.append(row2); f2.append(d2, el('small', '', L.peopleHint));
+      const b2 = el('button', '', L.add); b2.disabled = locked(); row2.append(b2); d2.append(row2); f2.append(d2, el('small', '', L.peopleHint));
       f2.onsubmit = async e => { e.preventDefault(); if (await save(p.name, [...p.people, draft.newPerson || ''])) { draft.newPerson = ''; render(); } };
       c.append(f2);
     }
@@ -639,7 +672,7 @@ function account() {
     if (session.needCode !== false) { const r = el('div', 'row'); r.append(copy); c.append(r, el('small', '', L.inviteHint)); }
   }
   showProblem('account', c);
-  if (signedIn) { const r = el('div', 'row'); r.append(button(L.signOut, () => { history.replaceState(null, '', location.pathname); auth.signOut(); })); c.append(r); }
+  if (signedIn) { const r = el('div', 'row'); r.append(button(L.signOut, () => { history.replaceState(null, '', location.pathname); auth.signOut(); })); r.lastChild.disabled = !!busy; c.append(r); }
 }
 
 async function signIn() {
@@ -656,7 +689,13 @@ async function startAuth() {
   const a = fb.getAuth(app.initializeApp(FIREBASE));
   auth = { signIn: () => fb.signInWithPopup(a, new fb.GoogleAuthProvider()), signOut: () => fb.signOut(a), currentUser: () => a.currentUser };
   fb.onAuthStateChanged(a, user => {
-    signedIn = !!user; session = null; problem = null; plan = null; state = null;
+    if (user && session && who === user.uid) { load(); return; } // тот же человек: прошлые данные уже на экране
+    if (!user && !signedIn) { render(); return; } // открытый список уже загружается
+    signedIn = !!user; problem = null; plan = null;
+    if (session) { // вышел или сменил аккаунт: имена убираем сразу
+      session = null; who = ''; forget();
+      if (Array.isArray(state)) state = state.map(({ names, gone, photos, mine, ...open }) => open);
+    }
     Object.keys(picked).forEach(k => delete picked[k]); Object.keys(draft).forEach(k => delete draft[k]);
     render(); load();
   });
@@ -673,12 +712,21 @@ function render() {
   if (n && n !== document.activeElement) n.focus({ preventScroll: true });
 }
 
+function freshness() {
+  const box = document.getElementById('fresh'); box.replaceChildren();
+  box.hidden = !stale || !Array.isArray(state);
+  if (box.hidden) return;
+  if (!failed) { box.append(el('span', '', L.refreshing)); return; }
+  const b = el('button', '', L.retry); b.type = 'button'; b.onclick = () => { if (signedIn && !auth) location.reload(); else load(); };
+  box.append(el('span', '', L.oldData(fmt(shownAt, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))), b);
+}
+
 function draw() {
   document.documentElement.lang = lang;
   document.title = L.heading;
   document.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', b.dataset.lang === lang));
   document.querySelectorAll('[data-t]').forEach(n => { n.textContent = L[n.dataset.t]; });
-  account();
+  account(); freshness();
   if (!state) return;
   list.replaceChildren();
   if (state === 'error') {
@@ -698,15 +746,27 @@ function draw() {
 }
 
 async function load() {
-  if (signedIn) { if (!busy) await act('account', 'me'); if (session) return; }
+  if (signedIn && (!auth || busy)) return; // вход ещё проверяется или запрос уже идёт
+  if (Array.isArray(state)) { stale = true; failed = false; render(); }
+  if (signedIn) {
+    if (!await act('account', 'me')) {
+      failed = true;
+      if (problem && problem.code === 'auth') { session = null; forget(); } // вход больше не действует
+      else if (session) problem = null; // об этом скажет строка над списком
+      render();
+    }
+    if (session || Array.isArray(state)) return;
+  }
   try {
     if (API_URL) {
       const res = await fetch(API_URL + '?name=' + encodeURIComponent(input.value.trim()));
       const data = await res.json();
       if (!data.ok) throw new Error('api');
+      if (session) return; // пока ждали, пришли данные участника
       state = data.trainings; webSignup = data.signup;
+      if (signedIn) stale = failed = false; else remember('', { trainings: state, signup: webSignup });
     } else state = [];
-  } catch (e) { state = 'error'; }
+  } catch (e) { if (session) return; if (Array.isArray(state)) failed = true; else state = 'error'; }
   render();
 }
 document.getElementById('month').onclick = () => { location.hash = 'month'; };
@@ -725,9 +785,14 @@ document.getElementById('form').addEventListener('submit', e => {
   load();
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+recall();
 render();
 load();
-if (FIREBASE && API_URL) startAuth().catch(e => { console.error(e); authFailed = true; render(); });
+if (FIREBASE && API_URL) startAuth().catch(e => {
+  console.error(e); authFailed = true;
+  if (session) { failed = true; render(); return; } // прошлые данные остаются, но без изменений записи
+  render();
+});
 </script>
 </body>
 </html>

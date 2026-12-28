@@ -216,6 +216,7 @@ The layout is a single column on phones and several columns from 800 px wide, fo
 - Do not put the group code in the repository. Anyone who has the code or an invitation link can join.
 - Firestore holds participants' names, Google user IDs and, unless they turned emails off, email addresses. Keep its rules closed.
 - `doGet` must not write anything: anyone can call it.
+- The page keeps the last answer in `localStorage` (`last`) and shows it at once while the fresh one loads; sign-up stays disabled until then. For members this includes names, and signing out erases it.
 
 ## Next steps
 

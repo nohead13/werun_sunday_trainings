@@ -74,7 +74,9 @@ function doPost(e) {
   var out;
   try {
     var req = JSON.parse(e.postData.contents), who = verify_(req.token), uid = who.uid;
-    var user = dbGet_('users/' + uid);
+    // Просто открыли страницу: всё нужное из базы читаем одним заходом
+    var got = req.action === 'me' ? dbGetAll_(['users/' + uid, 'signups/current', 'users/_faces']) : null;
+    var user = got ? got[0] : dbGet_('users/' + uid);
     if (req.action === 'join') user = join_(uid, user, req);
     else if (req.action !== 'me') {
       if (!user) fail_('not_member');
@@ -88,7 +90,7 @@ function doPost(e) {
       } else fail_('error');
     }
     if (user) user = saveContact_(who, user, req.lang);
-    out = memberView_(uid, user);
+    out = memberView_(uid, user, got && got.slice(1));
     out.admin = !!user && isAdmin_(who);
   } catch (err) {
     if (!err.code) console.error(err);
@@ -258,10 +260,11 @@ function cancel_(uid, req) {
 
 // mine - свои: те, кто в профиле участника, и те, кого он записал.
 // names - все действующие записи по порядку; их видят только вошедшие участники.
-function memberView_(uid, user) {
+function memberView_(uid, user, got) {
   var out = { ok: true, signup: signupOn_(), member: !!user, needCode: !!prop_('GROUP_CODE') };
   if (user) out.profile = { name: user.name, people: user.people, ref: user.ref, max: MAX_PEOPLE, photo: !!user.photo, notify: user.notify !== false, news: user.news !== false };
-  var owners = user ? dbGet_('signups/current') || {} : {}, faces = user ? dbGet_('users/_faces') || {} : {};
+  if (user && !got) got = dbGetAll_(['signups/current', 'users/_faces']);
+  var owners = user && got[0] || {}, faces = user && got[1] || {};
   out.trainings = loadCached_().map(function (t) {
     var v = publicView_(t, ''), own = owners[t.key] || {};
     var mine = user ? [user.name].concat(user.people).map(norm_) : [];
@@ -545,15 +548,28 @@ function addDates_(req) {
 
 /* ---------- Firestore: доступ только у скрипта, правила базы закрыты для всех ---------- */
 
-function db_(path, options) {
+function dbRequest_(path, options) {
   options.headers = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'x-goog-user-project': prop_('FIREBASE_PROJECT_ID') };
   options.muteHttpExceptions = true;
-  return UrlFetchApp.fetch('https://firestore.googleapis.com/v1/projects/' + prop_('FIREBASE_PROJECT_ID') +
-    '/databases/(default)/documents/' + path, options);
+  options.url = 'https://firestore.googleapis.com/v1/projects/' + prop_('FIREBASE_PROJECT_ID') + '/databases/(default)/documents/' + path;
+  return options;
 }
 
-function dbGet_(path) {
-  var res = db_(path, { method: 'get' }), code = res.getResponseCode();
+function db_(path, options) {
+  var r = dbRequest_(path, options), url = r.url;
+  delete r.url;
+  return UrlFetchApp.fetch(url, r);
+}
+
+function dbGet_(path) { return dbValue_(db_(path, { method: 'get' })); }
+
+// Несколько документов одновременно: столько же времени, сколько один
+function dbGetAll_(paths) {
+  return UrlFetchApp.fetchAll(paths.map(function (p) { return dbRequest_(p, { method: 'get' }); })).map(dbValue_);
+}
+
+function dbValue_(res) {
+  var code = res.getResponseCode();
   if (code === 404) return null;
   if (code !== 200) throw new Error('Firestore ' + code + ': ' + res.getContentText().slice(0, 300));
   return JSON.parse(JSON.parse(res.getContentText()).fields.json.stringValue);
