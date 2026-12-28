@@ -17,7 +17,7 @@ const logRows=()=>tabs['Лог'].slice(1).map(r=>r.slice(1).map(x=>x.replace(/^'
 let db={},cache={},dbFail=false,uuid=0;
 const reply=(c,b)=>({getResponseCode:()=>c,getContentText:()=>JSON.stringify(b)});
 const web=(url,o)=>{if(url.includes('accounts:lookup')){const [p,id]=JSON.parse(o.payload).idToken.split(':');
-  return p==='bad'?reply(400,{}):reply(200,{users:[{localId:id,disabled:p==='off',providerUserInfo:[{providerId:p==='mail'?'password':'google.com'}]}]})}
+  return p==='bad'?reply(400,{}):reply(200,{users:[{localId:id,photoUrl:id==='2'?'https://evil.example/x.png':'https://lh3.googleusercontent.com/a/pic'+id+'=s96-c',disabled:p==='off',providerUserInfo:[{providerId:p==='mail'?'password':'google.com'}]}]})}
  const k=url.split('/documents/')[1];if(o.method==='patch'){if(dbFail)return reply(500,{});db[k]=JSON.parse(o.payload);return reply(200,{})}
  return db[k]?reply(200,db[k]):reply(404,{})};
 const post=(token,action,x)=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({token,action,...x})}}));
@@ -145,6 +145,18 @@ make(5);delete props.FEATURE_WEB_SIGNUP;err(post('g:1','signup',{key:D1,names:['
 props.FEATURE_WEB_SIGNUP='true';err(post('g:1','signup',{key:'01.01.2020',names:['Anna']}),'closed');
 now=Date.UTC(2026,11,27,14);err(post('g:1','signup',{key:D1,names:['Anna']}),'closed');now=Date.UTC(2026,11,22,10);
 make(0,{1:'TRENNI EI TOIMU'});err(post('g:1','signup',{key:D1,names:['Anna']}),'closed');
+// photo: only if chosen, only from Google, only on the person's own sign-up; cancelled people listed once
+make(3);on();for(const [id,name] of [['1','Anna'],['2','Boris'],['3','Karl']])post('g:'+id,'join',{name,code:'test_code'});
+post('g:1','profile',{name:'Anna',people:['Peeter']});post('g:1','signup',{key:D1,names:['Anna','Peeter']});post('g:2','signup',{key:D1,names:['Boris']});
+A.deepEqual(post('g:3','me').trainings[0].photos,{});
+A.equal(post('g:1','profile',{name:'Anna',people:['Peeter'],photo:true}).profile.photo,true);A.equal(post('g:2','profile',{name:'Boris',photo:true}).profile.photo,false);
+A.deepEqual(post('g:3','me').trainings[0].photos,{3:'https://lh3.googleusercontent.com/a/pic1=s96-c'});
+A.equal(post('g:1','profile',{name:'Anna',people:['Peeter']}).profile.photo,true);
+post('g:3','profile',{name:'P1',photo:true});A.equal(post('g:2','me').trainings[0].photos[0],undefined);
+A(!ctx.doGet({}).includes('googleusercontent'));A.equal(post('g:9','me').trainings[0].photos,undefined);
+post('g:1','cancel',{key:D1,name:'Peeter'});post('g:1','cancel',{key:D1,name:'Anna'});post('g:1','signup',{key:D1,names:['Anna']});
+r1=post('g:3','me').trainings[0];A.deepEqual(r1.gone,['Peeter']);A.deepEqual(r1.names,['P1','P2','P3','Boris','Anna']);
+A.deepEqual(post('g:1','profile',{name:'Anna',photo:false}).trainings[0].photos,{});
 // with login on, the public API no longer answers "is this person coming?"
 make(5);on();A.equal(JSON.parse(ctx.doGet({parameter:{name:'P1'}})).trainings[0].me,null);
 // someone removed from the profile can still be cancelled

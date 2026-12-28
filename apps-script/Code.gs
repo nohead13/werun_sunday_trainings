@@ -77,7 +77,7 @@ function doPost(e) {
     if (req.action === 'join') user = join_(uid, user, req);
     else if (req.action !== 'me') {
       if (!user) fail_('not_member');
-      if (req.action === 'profile') user = saveProfile_(uid, user, req);
+      if (req.action === 'profile') user = saveProfile_(who, user, req);
       else if (req.action === 'signup') signup_(uid, user, req);
       else if (req.action === 'cancel') cancel_(uid, req);
       else if (req.action === 'dates') {
@@ -113,7 +113,8 @@ function verify_(token) {
   var u = (JSON.parse(res.getContentText()).users || [])[0];
   var google = u && (u.providerUserInfo || []).some(function (p) { return p.providerId === 'google.com'; });
   if (!google || u.disabled) fail_('auth');
-  return { uid: u.localId, email: u.emailVerified ? String(u.email || '').toLowerCase() : '' };
+  var photo = /^https:\/\/lh3\.googleusercontent\.com\/[\w\/=.-]+$/.test(u.photoUrl || '') ? u.photoUrl : '';
+  return { uid: u.localId, photo: photo, email: u.emailVerified ? String(u.email || '').toLowerCase() : '' };
 }
 
 // Админ: аккаунт, в котором работает скрипт, и адреса из ADMIN_EMAILS через запятую.
@@ -147,7 +148,7 @@ function join_(uid, user, req) {
   return user;
 }
 
-function saveProfile_(uid, user, req) {
+function saveProfile_(who, user, req) {
   var all = [req.name].concat(Array.isArray(req.people) ? req.people : []).map(cleanName_);
   if (all.length > MAX_PEOPLE) fail_('too_many');
   all.forEach(function (n, i) {
@@ -155,8 +156,24 @@ function saveProfile_(uid, user, req) {
   });
   user.name = all[0];
   user.people = all.slice(1);
-  dbSet_('users/' + uid, user);
+  if (typeof req.photo === 'boolean') user.photo = req.photo ? who.photo : ''; // адрес берём у Google, а не со страницы
+  dbSet_('users/' + who.uid, user);
+  saveFace_(who.uid, user);
   return user;
+}
+
+// Фото тех, кто сам его выбрал: {uid: {name, url}}. Один документ на всех, чтобы не читать каждый профиль.
+function saveFace_(uid, user) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) fail_('busy');
+  try {
+    var faces = dbGet_('users/_faces') || {}, face = user.photo ? { name: norm_(user.name), url: user.photo } : undefined;
+    if (JSON.stringify(faces[uid]) === JSON.stringify(face)) return;
+    if (face) faces[uid] = face; else delete faces[uid];
+    dbSet_('users/_faces', faces);
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // Выполняет fn(тренировка, владельцы) под блокировкой, на свежих данных таблицы.
@@ -224,8 +241,8 @@ function cancel_(uid, req) {
 // names - все действующие записи по порядку; их видят только вошедшие участники.
 function memberView_(uid, user) {
   var out = { ok: true, signup: signupOn_(), member: !!user, needCode: !!prop_('GROUP_CODE') };
-  if (user) out.profile = { name: user.name, people: user.people, ref: user.ref, max: MAX_PEOPLE };
-  var owners = user ? dbGet_('signups/current') || {} : {};
+  if (user) out.profile = { name: user.name, people: user.people, ref: user.ref, max: MAX_PEOPLE, photo: !!user.photo };
+  var owners = user ? dbGet_('signups/current') || {} : {}, faces = user ? dbGet_('users/_faces') || {} : {};
   out.trainings = loadCached_().map(function (t) {
     var v = publicView_(t, ''), own = owners[t.key] || {};
     var mine = user ? [user.name].concat(user.people).map(norm_) : [];
@@ -233,7 +250,22 @@ function memberView_(uid, user) {
       return { name: n, own: own[norm_(n)] === uid, list: i < t.capacity ? 'main' : 'wait',
         place: i < t.capacity ? i + 1 : i + 1 - t.capacity };
     }).filter(function (p) { return p.own || mine.indexOf(norm_(p.name)) >= 0; });
-    if (user) v.names = active_(t);
+    if (user) {
+      v.names = active_(t);
+      // фото только у записи, которую человек сделал сам на своё имя; ключ - номер в names
+      v.photos = {};
+      v.names.forEach(function (n, i) {
+        var face = faces[own[norm_(n)]];
+        if (face && face.name === norm_(n)) v.photos[i] = face.url;
+      });
+      // отменившие: зачёркнуты и ниже заново не записаны
+      var now = v.names.map(norm_), seen = {};
+      v.gone = t.names.filter(function (n, i) {
+        var k = norm_(n);
+        if (!n || !t.struck[i] || now.indexOf(k) >= 0 || seen[k]) return false;
+        return seen[k] = true;
+      });
+    }
     return v;
   });
   return out;

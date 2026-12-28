@@ -6,8 +6,8 @@
 <meta name="robots" content="noindex">
 <title>Воскресные тренировки</title>
 <style>
-:root{color-scheme:light dark;--bg:#eef1f4;--card:#fff;--ink:#14202b;--mute:#566573;--line:#d3dae0;--main:#0b6e5f;--note:#ffe08a;--noteink:#3b2c00;--bad:#a3261b}
-@media(prefers-color-scheme:dark){:root{--bg:#10181f;--card:#1a252e;--ink:#eef3f6;--mute:#a3b1bc;--line:#36444f;--main:#58c9b4;--note:#5a4510;--noteink:#ffeebc;--bad:#ff9b8f}}
+:root{color-scheme:light dark;--bg:#eef1f4;--card:#fff;--ink:#14202b;--mute:#566573;--line:#d3dae0;--main:#0b6e5f;--note:#ffe08a;--noteink:#3b2c00;--bad:#a3261b;--wait:#f2b92e;--waitink:#3b2c00;--waitbg:#fdf1cf}
+@media(prefers-color-scheme:dark){:root{--bg:#10181f;--card:#1a252e;--ink:#eef3f6;--mute:#a3b1bc;--line:#36444f;--main:#58c9b4;--note:#5a4510;--noteink:#ffeebc;--bad:#ff9b8f;--wait:#e8b53c;--waitink:#2b2000;--waitbg:#3a2f14}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:520px;margin:auto;padding:24px 16px 48px}
@@ -22,7 +22,20 @@ h2{font-size:28px;line-height:1.15;margin:0;letter-spacing:-.02em}
 .count{font-size:20px;font-weight:650;margin:20px 0 8px}
 .slots{display:grid;grid-template-columns:repeat(8,1fr);gap:6px}
 .slots i{aspect-ratio:1;border-radius:6px;border:2px solid var(--main)}
+.slots i{position:relative;overflow:hidden;display:grid;place-items:center;font-size:13px;font-style:normal;font-weight:700;color:var(--card)}
 .slots i.on{background:var(--main)}
+.slots i img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.slots i.own{outline:2px solid var(--ink);outline-offset:1px}
+.zone{margin-top:10px;padding:10px;border-radius:10px;background:var(--waitbg)}
+.zone h4{margin:0 0 8px;color:var(--ink)}
+.zone i,.names.w li span{border-color:var(--wait)}
+.zone i{background:var(--wait);color:var(--waitink)}
+.off{margin-top:10px}
+.off i{border-color:var(--line);color:var(--mute)}
+.off i::after{content:"";position:absolute;inset:0;background:linear-gradient(to top right,transparent calc(50% - 1px),var(--bad) calc(50% - 1px),var(--bad) calc(50% + 1px),transparent calc(50% + 1px))}
+.names.x{color:var(--mute);text-decoration:line-through}
+.names li span{border-left:4px solid var(--main);padding-left:4px}
+.names.x li span{border-color:var(--line)}
 .note{background:var(--note);color:var(--noteink);border-radius:10px;padding:12px 14px;margin:16px 0 0;white-space:pre-line;overflow-wrap:anywhere}
 .me{margin:16px 0 0;font-weight:600}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
@@ -48,6 +61,13 @@ details[open] summary::after{margin:4px 6px 0;transform:rotate(225deg)}
 details[open]{padding-bottom:12px}
 .person{display:flex;align-items:center;gap:12px;min-width:0}
 .who .person .ava,.ava{display:grid;place-items:center;flex:none;width:38px;height:38px;border-radius:50%;background:var(--main);color:var(--card);font-size:15px;font-weight:700}
+.ava{position:relative;overflow:hidden}
+.ava img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.pick{display:flex;flex-direction:column;gap:8px;min-width:0;border:0;margin:20px 0 0;padding:0}
+.pick legend{font-weight:600;margin-bottom:6px;padding:0}
+.pick label{display:flex;align-items:center;gap:10px;flex:1;min-height:54px;margin:0;padding:8px 10px;border:1.5px solid var(--line);border-radius:10px;font-size:15px;cursor:pointer}
+.pick label:has(input:checked){border-color:var(--main)}
+.pick input{flex:none;width:18px;height:18px;padding:0;accent-color:var(--main)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
 .who+button{margin-top:12px}
 .who{list-style:none;margin:16px 0 0;padding:0}
@@ -123,6 +143,7 @@ const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 
 const TEXT = {
   et: {
     locale: 'et',
+    gone: 'Loobusid', icon: 'Minu ikoon', useInitials: 'Initsiaalid', usePhoto: 'Google’i foto', iconHint: 'Seda näevad ainult sisselogitud osalejad.',
     whoGoes: 'Kes on kirjas',
     profile: 'Profiil', back: 'Treeningute juurde', addPeople: 'Lisa oma inimesi',
     queue: 'Ootelist', newMonth: 'Uus kuu', month: 'Kuu', monthExists: 'See kuu on juba olemas, uued kuupäevad lisatakse sinna.', date: 'Kuupäev', from: 'Algus', to: 'Lõpp',
@@ -151,6 +172,7 @@ const TEXT = {
   },
   ru: {
     locale: 'ru',
+    gone: 'Отменили', icon: 'Мой значок', useInitials: 'Инициалы', usePhoto: 'Фото Google', iconHint: 'Его видят только вошедшие участники.',
     whoGoes: 'Кто записан',
     profile: 'Профиль', back: 'К тренировкам', addPeople: 'Добавить своих людей',
     queue: 'Очередь', newMonth: 'Новый месяц', month: 'Месяц', monthExists: 'Этот месяц уже есть, новые даты добавятся в него.', date: 'Дата', from: 'Начало', to: 'Конец',
@@ -180,6 +202,7 @@ const TEXT = {
   },
   en: {
     locale: 'en-GB',
+    gone: 'Cancelled', icon: 'My icon', useInitials: 'Initials', usePhoto: 'Google photo', iconHint: 'Only signed-in members can see it.',
     whoGoes: 'Who is signed up',
     profile: 'Profile', back: 'Back to trainings', addPeople: 'Add my people',
     queue: 'Waiting list', newMonth: 'New month', month: 'Month', monthExists: 'This month already exists, new dates will be added to it.', date: 'Date', from: 'Start', to: 'End',
@@ -246,10 +269,8 @@ function card(t) {
   let line = free > 0 ? L.free(free, t.capacity) : L.full;
   if (t.waiting) line += L.waiting(t.waiting);
   c.append(el('p', 'count', line));
-  const s = el('div', 'slots'); s.setAttribute('aria-hidden', 'true');
-  for (let i = 0; i < t.capacity; i++) s.append(el('i', i < t.taken ? 'on' : ''));
-  c.append(s);
-  if (t.names && t.names.length) nameList(c, t);
+  squares(c, t);
+  if (t.names && t.names.length + (t.gone || []).length) nameList(c, t);
   t.notes.forEach(n => c.append(el('p', 'note', n)));
   if (member()) people(c, t);
   else if (input.value.trim() && API_URL) c.append(el('p', 'me', !t.me ? L.notListed : t.me.list === 'main' ? L.inMain : L.inWait(t.me.place)));
@@ -293,10 +314,15 @@ function field(id, text, max) {
   d.append(l, i); i.style.width = '100%';
   return d;
 }
-// Имя с кружком из инициалов
-function person(name) {
-  const s = el('span', 'person'), words = name.split(/[\s-]+/).filter(Boolean);
-  const a = el('span', 'ava', words.slice(0, 2).map(w => Array.from(w)[0]).join('').toUpperCase());
+const initials = name => name.split(/[\s-]+/).filter(Boolean).slice(0, 2).map(w => Array.from(w)[0]).join('').toUpperCase();
+function photo(url) {
+  const i = el('img'); i.alt = ''; i.referrerPolicy = 'no-referrer'; i.onerror = () => i.remove(); i.src = url; // не загрузилось - видны инициалы
+  return i;
+}
+// Имя с кружком из инициалов или фото
+function person(name, url) {
+  const s = el('span', 'person'), a = el('span', 'ava', initials(name));
+  if (url) a.append(photo(url));
   a.setAttribute('aria-hidden', 'true'); s.append(a, name);
   return s;
 }
@@ -328,6 +354,32 @@ async function act(at, action, extra) {
   return ok;
 }
 
+// Квадратики: зелёные - основной состав, жёлтые - очередь, перечёркнутые - отменили.
+// Без входа имена неизвестны, поэтому квадратики пустые.
+function squares(c, t) {
+  const names = t.names || [], photos = t.photos || {}, own = new Set((t.mine || []).map(p => p.name));
+  const grid = cls => { const g = el('div', 'slots ' + cls); g.setAttribute('aria-hidden', 'true'); return g; };
+  const square = (i, cls) => {
+    const n = names[i], q = el('i', cls + (own.has(n) ? ' own' : ''), n ? initials(n) : '');
+    if (n) q.title = n;
+    if (photos[i]) q.append(photo(photos[i]));
+    return q;
+  };
+  const main = grid('');
+  for (let i = 0; i < t.capacity; i++) main.append(i < t.taken ? square(i, 'on') : el('i'));
+  c.append(main);
+  if (t.waiting) {
+    const z = el('div', 'zone'), g = grid('');
+    for (let i = 0; i < t.waiting; i++) g.append(square(t.capacity + i, ''));
+    z.append(el('h4', '', L.queue), g); c.append(z);
+  }
+  if (t.gone && t.gone.length) {
+    const g = grid('off');
+    t.gone.forEach(n => { const q = el('i', '', initials(n)); q.title = n; g.append(q); });
+    c.append(g);
+  }
+}
+
 // Кто записан; имена сервер отдаёт только вошедшим участникам
 const opened = new Set(); // раскрытые списки; карточки создаются заново, а список должен остаться открытым
 function nameList(card, t) {
@@ -335,13 +387,14 @@ function nameList(card, t) {
   c.open = opened.has(t.key); c.ontoggle = () => { if (c.open) opened.add(t.key); else opened.delete(t.key); };
   c.append(sum); card.append(c);
   const own = new Set((t.mine || []).map(p => p.name));
-  const part = (names, start) => {
-    const ol = el('ol', 'names');
-    names.forEach((n, i) => { const li = el('li', own.has(n) ? 'mine' : ''); li.append(el('span', '', start + i), n); ol.append(li); });
+  const part = (names, start, cls) => {
+    const ol = el('ol', 'names ' + (cls || ''));
+    names.forEach((n, i) => { const li = el('li', own.has(n) ? 'mine' : ''); li.append(el('span', '', cls === 'x' ? '' : start + i), n); ol.append(li); });
     c.append(ol);
   };
   part(t.names.slice(0, t.capacity), 1);
-  if (t.names.length > t.capacity) { c.append(el('h4', '', L.queue)); part(t.names.slice(t.capacity), 1); }
+  if (t.names.length > t.capacity) { c.append(el('h4', '', L.queue)); part(t.names.slice(t.capacity), 1, 'w'); }
+  if (t.gone && t.gone.length) { c.append(el('h4', '', L.gone)); part(t.gone, 1, 'x'); }
 }
 
 /* ---------- Новый месяц, только админ ---------- */
@@ -493,13 +546,23 @@ function account() {
       return ok;
     };
     if (draft.myName == null) draft.myName = p.name;
-    const title = el('h2', 'person'); title.style.marginTop = '18px'; title.append(person(p.name).firstChild, L.profile);
+    const title = el('h2', 'person'); title.style.marginTop = '18px'; const google = auth.currentUser().photoURL || '';
+    title.append(person(p.name, p.photo && google).firstChild, L.profile);
     c.append(backButton(), title);
     const f1 = el('form'), d1 = field('myName', L.myName, 40), row1 = el('div', 'f'); row1.append(d1.querySelector('input'));
     const b1 = el('button', '', L.rename); b1.disabled = !!busy; row1.append(b1); d1.append(row1); f1.append(d1);
     f1.onsubmit = async e => { e.preventDefault(); if (await save(draft.myName, p.people)) { draft.myName = session.profile.name; saved = true; render(); saved = false; } };
     c.append(f1);
     if (saved) c.append(el('p', 'sub', L.done + ' ✓'));
+    if (google) {
+      const set = el('fieldset', 'pick'); set.append(el('legend', '', L.icon));
+      [[false, L.useInitials], [true, L.usePhoto]].forEach(([on, text]) => {
+        const l = el('label'), i = el('input'); i.type = 'radio'; i.name = 'icon'; i.id = 'icon-' + on; i.checked = !!p.photo === on; i.disabled = !!busy;
+        i.onchange = () => act('account', 'profile', { name: p.name, people: p.people, photo: on });
+        l.append(i, person(p.name, on && google).firstChild, text); set.append(l);
+      });
+      c.append(set, el('small', '', L.iconHint));
+    }
     const h = el('h3', '', L.people); h.style.marginTop = '26px'; c.append(h);
     const ul = el('ul', 'who');
     p.people.forEach(n => {

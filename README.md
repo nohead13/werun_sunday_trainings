@@ -92,6 +92,7 @@ This is the most important part, and it must not be broken.
 
 - Viewing needs no login. Signing up needs a Google login, a name (suggested from the Google account, editable), and, if `GROUP_CODE` is set, either that code or another member's invitation link (`#ref=...`). Without `GROUP_CODE` anyone with a Google account can sign up.
 - One account can sign up to 6 people, including its owner. Each gets a separate row and place.
+- Each square on a training shows initials, or the member's Google photo if they chose it in their profile: green for the main list, yellow for the waiting list, crossed out for cancelled. The photo appears only on a member's own sign-up made through the page.
 - The Profile button opens the page where members change their name and manage their people.
 - Cancelling strikes through one name. Only names signed up through the page by the same account can be cancelled there; the rest are cancelled in the sheet.
 - One account can use at most 12 rows per training, including cancelled ones, so that nobody fills up the sheet.
