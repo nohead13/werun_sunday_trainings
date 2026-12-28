@@ -13,6 +13,7 @@ function Sheet(name,cells,merges=[]){const s={id:nextId++,name,cells,merges,w:{}
    return{h,w,at:(i,j)=>at(r+i,c+j),getDisplayValues:()=>read('v'),getFontLines:()=>read('line'),breakApart(){s.merges=[]},clearNote(){},
     clear(){A.equal(s.merges.length,0);each(x=>Object.assign(x,{v:'',line:'none',bg:''}))},setFontLine:l=>each(x=>x.line=l),
     copyTo(t,o){A(o.formatOnly);for(let i=0;i<t.h;i++)for(let j=0;j<t.w;j++){const a=at(r+i,c);Object.assign(t.at(i,j),{line:a.line,bg:a.bg})}},
+    merge(){s.merges.push([r,c,h,w]);return this},setValue(v){at(r,c).v=v.replace(/^'/,'');at(r,c).raw=v;return this},setHorizontalAlignment(){return this},setVerticalAlignment(){return this},setWrap(){return this},
     setValues(v){if(failOn==='setValues')throw new Error('boom');A.equal(v.length,h);v.forEach(x=>A.equal(x.length,w));each((x,i,j)=>x.v=v[i][j])}}}});
  return s}
 function dets(){const c={};const put=(r,k,v,line='none')=>c[r+','+k]={v,line,bg:k>2&&k<5?'green':''};
@@ -24,7 +25,7 @@ const ctx={console,JSON,Date:D,Math,String,Number,SpreadsheetApp:{openById:()=>b
  Session:{getEffectiveUser:()=>({getEmail:()=>'Owner@example.com'})},
  Utilities:{parseDate:s=>{const m=s.match(/\d+/g).map(Number);return new Date(Date.UTC(m[2],m[1]-1,m[0],m[3]-2,m[4]))}}};
 vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(__dirname,'../apps-script/Code.gs'),'utf8'),ctx);
-const reset=()=>{nextId=1;failOn='';props={SPREADSHEET_ID:'s',FEATURE_WEB_SIGNUP:'true'};const list=[dets()];
+const reset=()=>{nextId=1;failOn='';props={SPREADSHEET_ID:'test-sheet-id',FEATURE_WEB_SIGNUP:'true'};const list=[dets()];
  book={list,getSheets:()=>list.slice(),insertSheet(n,i,o){const t=o.template,s=Sheet(n,JSON.parse(JSON.stringify(t.cells)),[...t.merges]);s.w={...t.w};s.maxC=t.maxC;list.splice(i,0,s);return s},deleteSheet(s){list.splice(list.indexOf(s),1)}}};
 const day=(d,from='15:30',to='16:45')=>({date:d,from,to});
 const add=(month,...dates)=>ctx.addDates_({month,dates});
@@ -42,6 +43,13 @@ A.equal(book.list[0].cells['5,5'].bg,'green');A.equal(book.list[0].w[5],180);A.e
 book.list[0].cells['5,3'].v='Anna';add('2027-01',day('2027-01-17'));A.equal(book.list.length,2);
 ts=ctx.readTrainings_();A.deepEqual(ts.map(t=>t.key),['03.01.2027','06.01.2027','10.01.2027','17.01.2027']);A.equal(ts[0].names[0],'Anna');
 err(()=>add('2027-01',day('2027-01-17')),'date_exists');err(()=>add('2027-01',day('2027-01-24'),day('2027-01-24')),'date_exists');
+// dates without training: like in earlier months, default or own text, one merged cell; members see the text
+reset();add('2027-02',day('2027-02-07'),{date:'2027-02-14',off:'TRENNI EI TOIMU'},{date:'2027-02-21',off:' =Jõulupaus  '});
+A.equal(book.list[0].cells['4,4'].v,' P 14.02.2027 --------');A.equal(book.list[0].cells['5,4'].v,'TRENNI EI TOIMU');A.equal(book.list[0].cells['5,5'].raw,"'=Jõulupaus");
+A.deepEqual(book.list[0].merges,[[5,4,16,1],[5,5,16,1]]);ts=ctx.readTrainings_();A.deepEqual(ts.map(t=>t.cancelled),[false,true,true]);
+A.deepEqual(ts.map(t=>ctx.publicView_(t,'').reason),['','TRENNI EI TOIMU','=Jõulupaus']);A.equal(ts[2].names.length,0);
+add('2027-02',{date:'2027-02-28',off:'Paus'});A.equal(ctx.readTrainings_()[3].reason,'Paus');
+for(const off of ['','--','x'.repeat(61)])err(()=>add('2027-03',{date:'2027-03-07',off}),'bad_text');
 // more dates than the sheet has columns
 reset();add('2027-01',...Array.from({length:15},(_,i)=>day('2027-01-'+String(i+10))));A.equal(ctx.readTrainings_().length,15);
 // bad input changes nothing

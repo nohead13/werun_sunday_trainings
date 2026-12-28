@@ -53,6 +53,7 @@ function publicView_(t, name) {
   var s = stats_(t);
   return {
     key: t.key, start: t.start, end: t.end, title: t.title, cancelled: t.cancelled,
+    reason: t.cancelled ? hideLinks_(t.reason || '') : '',
     capacity: t.capacity, taken: s.taken, waiting: s.waiting, notes: t.notes.map(hideLinks_).filter(String),
     me: name ? position_(t, [name]) : null
   };
@@ -350,9 +351,9 @@ function collectNews_(trainings, props) {
   if (stable) {
     trainings.forEach(function (t) {
       var a = known[t.key], b = cur[t.key];
-      var ev = { key: t.key, line: t.key + (t.cancelled ? '' : ', ' + hours_(t)) + (t.title ? ' ' + t.title : ''), names: namesOn_(t, props) };
+      var ev = { key: t.key, line: t.key + (t.cancelled ? ' – ' + hideLinks_(t.reason || '') : ', ' + hours_(t)) + (t.title ? ' ' + t.title : ''), names: namesOn_(t, props) };
       function add(type, line) { events.push({ type: type, key: ev.key, line: line || ev.line, names: ev.names }); }
-      if (!a) { if (!t.cancelled) add('fresh'); return; }
+      if (!a) { add('fresh'); return; }
       if (a[2] !== b[2]) add(b[2] ? 'off_' : 'on_');
       else if (!b[2] && (a[0] !== b[0] || a[1] !== b[1])) add('time');
       var text = t.notes.map(hideLinks_).filter(String).join('\n');
@@ -411,18 +412,21 @@ var MONTHS = ['Jan', 'Veebr', 'Märts', 'Aprill', 'Mai', 'Juuni', 'Juuli', 'Aug'
 var MAX_DATES = 15;
 
 // req.month: '2027-01', req.dates: [{date: '2027-01-03', from: '15:30', to: '16:45'}]
+// или без тренировки: {date: '2027-01-10', off: 'TRENNI EI TOIMU'}
 function checkDates_(req) {
   var list = Array.isArray(req.dates) ? req.dates : [], seen = {};
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(req.month) || !list.length || list.length > MAX_DATES) fail_('bad_date');
   return list.map(function (d) {
     var m = /^(\d{4}-\d{2})-(\d{2})$/.exec(d.date), hm = /^([01]\d|2[0-3]):[0-5]\d$/;
-    if (!m || m[1] !== req.month || !hm.test(d.from) || !hm.test(d.to) || d.from >= d.to) fail_('bad_date', String(d.date).slice(0, 10));
+    var off = typeof d.off === 'string' ? d.off.replace(/\s+/g, ' ').trim() : null;
+    if (off !== null && (off.length > 60 || !/\p{L}{2}/u.test(off))) fail_('bad_text');
+    if (!m || m[1] !== req.month || (off === null && (!hm.test(d.from) || !hm.test(d.to) || d.from >= d.to))) fail_('bad_date', String(d.date).slice(0, 10));
     var y = Number(m[1].slice(0, 4)), mon = Number(m[1].slice(5)), day = new Date(Date.UTC(y, mon - 1, Number(m[2])));
     var key = m[2] + '.' + pad_(mon) + '.' + y;
-    if (day.getUTCMonth() !== mon - 1 || time_(key, d.from) <= Date.now()) fail_('bad_date', key);
+    if (day.getUTCMonth() !== mon - 1 || time_(key, off === null ? d.from : '23:59') <= Date.now()) fail_('bad_date', key);
     if (seen[key]) fail_('date_exists', key);
     seen[key] = true;
-    return { key: key, head: ' ' + 'PETKNRL'.charAt(day.getUTCDay()) + ' ' + key + ' ' + d.from + '-' + d.to };
+    return { key: key, off: off, head: ' ' + 'PETKNRL'.charAt(day.getUTCDay()) + ' ' + key + ' ' + (off === null ? d.from + '-' + d.to : '--------') };
   }).sort(function (a, b) { return a.key < b.key ? -1 : 1; });
 }
 
@@ -468,6 +472,12 @@ function addDates_(req) {
       target.setFontLine('none');
       sheet.setColumnWidths(col, n, width);
       sheet.getRange(head, col, 1, n).setValues([dates.map(function (d) { return d.head; })]);
+      dates.forEach(function (d, i) {
+        if (d.off === null) return;
+        // как в прошлых месяцах: одна большая ячейка на все места основного состава
+        sheet.getRange(head + 1, col + i, t.capacity, 1).merge().setValue(text_(d.off))
+          .setHorizontalAlignment('center').setVerticalAlignment('middle').setWrap(true);
+      });
       SpreadsheetApp.flush();
     } catch (err) {
       if (created) book.deleteSheet(created); // недоделанный лист с чужими именами не оставляем
@@ -578,7 +588,10 @@ function parseSheet_(v, lines, sheetId) {
       names.push(v[r][c].trim());
       struck.push(lines[r][c] === 'line-through');
     }
-    var cancelled = names.some(function (n) { return /ei\s+toimu/i.test(n); }) || /ei\s+toimu/i.test(head);
+    // Отмена: «ei toimu» в колонке или заголовке, либо «---» вместо времени, тогда текст в первой ячейке любой.
+    var off = names.filter(function (n) { return /ei\s+toimu/i.test(n); })[0] || (/ei\s+toimu/i.test(head) ? 'TRENNI EI TOIMU' : '');
+    if (!off && !tm && /-{3,}/.test(head)) off = names[0] || 'TRENNI EI TOIMU';
+    var cancelled = !!off;
     if (!tm && !cancelled) continue; // дата есть, времени ещё нет
     var day = pad_(d[1]) + '.' + pad_(d[2]) + '.' + d[3];
     out.push({
@@ -586,7 +599,7 @@ function parseSheet_(v, lines, sheetId) {
       start: time_(day, tm ? pad_(tm[1]) + ':' + tm[2] : '00:00'),
       end: time_(day, tm ? pad_(tm[3]) + ':' + tm[4] : '23:59'),
       title: tm ? head.slice(head.indexOf(tm[0]) + tm[0].length).trim() : '',
-      cancelled: cancelled, names: cancelled ? [] : names, struck: struck, notes: notes
+      cancelled: cancelled, reason: off, names: cancelled ? [] : names, struck: struck, notes: notes
     });
   }
   return out;

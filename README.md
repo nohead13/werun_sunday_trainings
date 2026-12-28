@@ -54,7 +54,7 @@ This is the most important part, and it must not be broken.
 5. **A cancelled sign-up is struck through, not deleted.** Struck-through names are not counted, and the row stays.
 6. The main list is the first 16 names that are not struck through, from top to bottom. The rest are the waiting list. When a name is struck through, everyone below moves up one place; nobody moves any cells.
 7. Someone who cancelled can sign up again further down. The new entry is the one that counts.
-8. `TRENNI EI TOIMU` in the column or header means the training is cancelled.
+8. `TRENNI EI TOIMU` in the column or header means the training is cancelled. So does `--------` instead of the time in the header; then the first cell can hold any text, and the page shows it.
 9. Announcements (clothing, food) are written in a column without a date, to the right of the list. The script takes text there that is longer than 10 characters and not struck through. Such columns are sometimes sign-up lists for other events, and names must not become public: if the column has a header, only the header is used; without a header, a column with more than 3 filled cells is skipped. Announcements are shown for every date on the tab: the sheet does not say which date it belongs to.
 10. The time zone is `Europe/Tallinn`.
 
@@ -101,7 +101,7 @@ This is the most important part, and it must not be broken.
 - One account can use at most 12 rows per training, including cancelled ones, so that nobody fills up the sheet.
 - A name that is already active on that date is refused, so that two people are not confused.
 - Members can expand a training to see the names of everyone signed up. People who are not signed in see only the numbers.
-- The admin has a "+" button that opens the "New month" screen: it suggests all Sundays 15:30–16:45, and dates and times can be changed, removed or added. A new month becomes the first tab, formatted like the latest one; for an existing month the dates are added after its last one. Times of existing trainings are changed in the sheet.
+- The admin has a "+" button that opens the "New month" screen: it suggests all Sundays 15:30–16:45, and dates and times can be changed, removed or added. A date can be marked as having no training, with the text `TRENNI EI TOIMU` or another one. A new month becomes the first tab, formatted like the latest one; for an existing month the dates are added after its last one. Times of existing trainings are changed in the sheet.
 - The page never writes to the sheet or the database itself: the script checks the login and does it. All of this is off until `FEATURE_WEB_SIGNUP` is `true`.
 
 Get the organiser's consent before turning it on.
@@ -195,7 +195,7 @@ To block someone, disable their account in Authentication → Users, and delete 
 
 ### Page
 
-The texts are in the `TEXT` object in `public/index.html`. The page picks Estonian, Russian or English from the browser settings, falls back to English, and remembers a manual choice. Training titles and announcements are shown as written in the sheet.
+The layout is a single column on phones and several columns from 800 px wide. The texts are in the `TEXT` object in `public/index.html`. The page picks Estonian, Russian or English from the browser settings, falls back to English, and remembers a manual choice. Training titles and announcements are shown as written in the sheet.
 
 1. Put the `/exec` address in `API_URL` in `public/index.html`.
 2. Publish to Firebase Hosting, `https://werun-prants-team.web.app`:

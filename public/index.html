@@ -69,7 +69,7 @@ details[open]{padding-bottom:12px}
 .pick label:has(input:checked){border-color:var(--main)}
 .pick input{flex:none;width:18px;height:18px;padding:0;accent-color:var(--main)}
 .tick{display:flex;align-items:center;gap:12px;min-height:46px;margin:8px 0 0;font-size:16px;font-weight:400}
-.tick input{flex:none;width:22px;height:22px;padding:0;accent-color:var(--main)}
+.tick input,.dates .tick input{flex:none;width:22px;min-height:0;height:22px;padding:0;accent-color:var(--main)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
 .who+button{margin-top:12px}
 .who{list-style:none;margin:16px 0 0;padding:0}
@@ -86,11 +86,37 @@ h4{font-size:15px;color:var(--mute);margin:14px 0 4px}
 .dates{list-style:none;margin:14px 0 0;padding:0}
 .dates li{display:grid;grid-template-columns:1fr auto 1fr auto;gap:8px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
 .dates input[type=date]{grid-column:1/4}
+.dates .wide{grid-column:1/-1;margin:0}
 .dates input{width:100%;min-height:46px;padding:10px 8px}
 select{font:inherit;width:100%;min-height:46px;padding:10px 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink)}
 .field{margin-top:14px}
 .err{color:var(--bad);font-weight:600;margin:12px 0 0}
 small{display:block;color:var(--mute);margin-top:8px;font-size:14px}
+/* Компьютер и планшет: карточки в несколько колонок, форма месяца в одну строку */
+@media(min-width:800px){
+main{max-width:1160px;padding:32px 32px 64px}
+header{margin-bottom:28px}
+h1{font-size:28px;letter-spacing:-.02em}
+.tools{margin-left:12px}
+.tools:not(:has(button:not([hidden]))){display:none}
+.lang{margin-left:auto}
+#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:20px;align-items:start}
+#list>.card{margin:0}
+#list>:not(section){grid-column:1/-1;margin:0}
+#list>br{display:none}
+#account,#form{max-width:820px;margin-inline:auto}
+#account>.card{padding:28px}
+#account{margin-bottom:20px}
+.pick{flex-direction:row;flex-wrap:wrap}
+.pick legend{float:left;width:100%}
+button:hover:not(:disabled),a.b:hover{border-color:var(--main)}
+.dates li{grid-template-columns:165px 105px auto 105px 1fr auto;gap:10px}
+.dates li>*{grid-row:1}
+.dates input[type=date]{grid-column:1}
+.dates input[type=text].wide{grid-column:2/5}
+.dates label.wide{grid-column:5;padding-left:8px}
+.dates li>button{grid-column:6}
+}
 </style>
 </head>
 <body>
@@ -145,6 +171,7 @@ const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 
 const TEXT = {
   et: {
     locale: 'et',
+    noTraining: 'Trenni ei toimu', offText: 'Tekst tabelis',
     mails: 'Kirjad', notify: 'Sain ootelistist koha', news: 'Uued kuupäevad ja muudatused',
     gone: 'Loobusid', icon: 'Minu ikoon', useInitials: 'Initsiaalid', usePhoto: 'Google’i foto', iconHint: 'Seda näevad ainult sisselogitud osalejad.',
     whoGoes: 'Kes on kirjas',
@@ -159,7 +186,7 @@ const TEXT = {
     pMain: 'põhinimekirjas', pWait: n => 'ootelistis, koht ' + n, wouldMain: 'saab koha', wouldWait: n => 'läheb ootelisti, koht ' + n, byHand: 'Lisatud otse tabelis, tühista seal.',
     people: 'Minu inimesed', peopleHint: 'Lisa pereliikmed või kaaslased, keda soovid registreerida.', newPerson: 'Lisa nimi', add: 'Lisa', remove: 'Eemalda', rename: 'Salvesta',
     invite: 'Kopeeri kutse link', copied: 'Link kopeeritud', inviteHint: 'Lingi saaja saab liituda ilma koodita. Jaga seda ainult oma grupi inimestega.',
-    errors: { not_admin: 'Seda saab teha ainult administraator.', no_sample: 'Tabelis pole sobivat näidisveergu.', bad_date: n => 'Kontrolli kuupäeva ja kellaaega' + (n ? ': ' + n : '') + '.', date_exists: n => 'See kuupäev on juba olemas: ' + n + '.', too_many_changes: 'Selle treeningu jaoks on liiga palju muudatusi. Kirjuta korraldajale.', auth: 'Logi uuesti sisse.', bad_code: 'Kood või kutse ei sobi.', bad_name: 'Nimes võivad olla ainult tähed, tühikud, punkt ja sidekriips.', too_many_tries: 'Liiga palju katseid. Proovi tunni aja pärast uuesti.',
+    errors: { bad_text: 'Kirjuta tekst, kuni 60 märki.', not_admin: 'Seda saab teha ainult administraator.', no_sample: 'Tabelis pole sobivat näidisveergu.', bad_date: n => 'Kontrolli kuupäeva ja kellaaega' + (n ? ': ' + n : '') + '.', date_exists: n => 'See kuupäev on juba olemas: ' + n + '.', too_many_changes: 'Selle treeningu jaoks on liiga palju muudatusi. Kirjuta korraldajale.', auth: 'Logi uuesti sisse.', bad_code: 'Kood või kutse ei sobi.', bad_name: 'Nimes võivad olla ainult tähed, tühikud, punkt ja sidekriips.', too_many_tries: 'Liiga palju katseid. Proovi tunni aja pärast uuesti.',
       name_taken: n => 'Nimi „' + n + '“ on juba nimekirjas. Täpsusta nime, näiteks lisa perekonnanime algustäht.', too_many: 'Ühe konto kohta saab olla kuni 6 inimest.', busy: 'Tabelit muudeti samal ajal. Proovi uuesti.',
       full: 'Tabelis pole enam vabu ridu.', closed: 'Sellele treeningule ei saa enam registreeruda ega registreeringut muuta.', signup_off: 'Lehe kaudu registreerumine on välja lülitatud.', not_yours: 'Selle nime saab tühistada ainult tabelis.', error: 'Midagi läks valesti. Proovi uuesti.' }, heading: 'Pühapäevased treeningud', loading: 'Laadin…',
     myName: 'Minu nimi', check: 'Kontrolli',
@@ -175,6 +202,7 @@ const TEXT = {
   },
   ru: {
     locale: 'ru',
+    noTraining: 'Тренировки не будет', offText: 'Текст в таблице',
     mails: 'Письма', notify: 'Мне досталось место из очереди', news: 'Новые даты и изменения',
     gone: 'Отменили', icon: 'Мой значок', useInitials: 'Инициалы', usePhoto: 'Фото Google', iconHint: 'Его видят только вошедшие участники.',
     whoGoes: 'Кто записан',
@@ -189,7 +217,7 @@ const TEXT = {
     pMain: 'в основном составе', pWait: n => 'в очереди, номер ' + n, wouldMain: 'место есть', wouldWait: n => 'попадёт в очередь, номер ' + n, byHand: 'Запись сделана в таблице, отмените её там.',
     people: 'Мои люди', peopleHint: 'Добавьте родных или друзей, которых хотите записывать.', newPerson: 'Добавить имя', add: 'Добавить', remove: 'Убрать', rename: 'Сохранить',
     invite: 'Скопировать приглашение', copied: 'Ссылка скопирована', inviteHint: 'По этой ссылке можно войти без кода. Отправляйте её только своим.',
-    errors: { not_admin: 'Это может делать только админ.', no_sample: 'В таблице нет подходящей колонки-образца.', bad_date: n => 'Проверьте дату и время' + (n ? ': ' + n : '') + '.', date_exists: n => 'Такая дата уже есть: ' + n + '.', too_many_changes: 'Слишком много изменений для этой тренировки. Напишите организатору.', auth: 'Войдите ещё раз.', bad_code: 'Код или приглашение не подходит.', bad_name: 'В имени могут быть только буквы, пробелы, точка и дефис.', too_many_tries: 'Слишком много попыток. Попробуйте через час.',
+    errors: { bad_text: 'Напишите текст, до 60 знаков.', not_admin: 'Это может делать только админ.', no_sample: 'В таблице нет подходящей колонки-образца.', bad_date: n => 'Проверьте дату и время' + (n ? ': ' + n : '') + '.', date_exists: n => 'Такая дата уже есть: ' + n + '.', too_many_changes: 'Слишком много изменений для этой тренировки. Напишите организатору.', auth: 'Войдите ещё раз.', bad_code: 'Код или приглашение не подходит.', bad_name: 'В имени могут быть только буквы, пробелы, точка и дефис.', too_many_tries: 'Слишком много попыток. Попробуйте через час.',
       name_taken: n => 'Имя «' + n + '» уже есть в списке. Уточните его, например добавьте первую букву фамилии.', too_many: 'На один аккаунт можно записать до 6 человек.', busy: 'Таблицу меняли в этот же момент. Попробуйте ещё раз.',
       full: 'В таблице закончились строки.', closed: 'На эту тренировку уже нельзя записаться или изменить запись.', signup_off: 'Запись через страницу выключена.', not_yours: 'Это имя можно отменить только в таблице.', error: 'Что-то пошло не так. Попробуйте ещё раз.' }, heading: 'Воскресные тренировки', loading: 'Загружаю…',
     myName: 'Моё имя', check: 'Проверить',
@@ -206,6 +234,7 @@ const TEXT = {
   },
   en: {
     locale: 'en-GB',
+    noTraining: 'No training', offText: 'Text in the sheet',
     mails: 'Emails', notify: 'I got a place from the waiting list', news: 'New dates and changes',
     gone: 'Cancelled', icon: 'My icon', useInitials: 'Initials', usePhoto: 'Google photo', iconHint: 'Only signed-in members can see it.',
     whoGoes: 'Who is signed up',
@@ -220,7 +249,7 @@ const TEXT = {
     pMain: 'on the main list', pWait: n => 'number ' + n + ' on the waiting list', wouldMain: 'gets a place', wouldWait: n => 'joins the waiting list as number ' + n, byHand: 'Added directly in the sheet, cancel it there.',
     people: 'My people', peopleHint: 'Add family or friends you want to sign up.', newPerson: 'Add a name', add: 'Add', remove: 'Remove', rename: 'Save',
     invite: 'Copy invitation link', copied: 'Link copied', inviteHint: 'Anyone with this link can join without the code. Share it only with your group.',
-    errors: { not_admin: 'Only the admin can do this.', no_sample: 'The sheet has no suitable column to copy.', bad_date: n => 'Check the date and time' + (n ? ': ' + n : '') + '.', date_exists: n => 'This date already exists: ' + n + '.', too_many_changes: 'Too many changes for this training. Message the organiser.', auth: 'Please sign in again.', bad_code: 'The code or invitation is not valid.', bad_name: 'A name can contain only letters, spaces, full stops and hyphens.', too_many_tries: 'Too many attempts. Try again in an hour.',
+    errors: { bad_text: 'Enter a text of up to 60 characters.', not_admin: 'Only the admin can do this.', no_sample: 'The sheet has no suitable column to copy.', bad_date: n => 'Check the date and time' + (n ? ': ' + n : '') + '.', date_exists: n => 'This date already exists: ' + n + '.', too_many_changes: 'Too many changes for this training. Message the organiser.', auth: 'Please sign in again.', bad_code: 'The code or invitation is not valid.', bad_name: 'A name can contain only letters, spaces, full stops and hyphens.', too_many_tries: 'Too many attempts. Try again in an hour.',
       name_taken: n => 'The name “' + n + '” is already on the list. Make it more specific, for example add a surname initial.', too_many: 'One account can sign up at most 6 people.', busy: 'The sheet was changed at the same moment. Try again.',
       full: 'The sheet has run out of rows.', closed: 'You can no longer sign up for this training or change a sign-up.', signup_off: 'Sign-up through this page is turned off.', not_yours: 'This name can only be cancelled in the sheet.', error: 'Something went wrong. Try again.' }, heading: 'Sunday trainings', loading: 'Loading…',
     myName: 'My name', check: 'Check',
@@ -267,7 +296,7 @@ function ics(t) {
 function card(t) {
   const c = el('section', 'card');
   c.append(el('h2', '', fmt(t.start, { day: 'numeric', month: 'long' })));
-  if (t.cancelled) { c.append(el('p', 'count', L.cancelled)); return c; }
+  if (t.cancelled) { c.append(el('p', 'count', L.cancelled)); if (t.reason && !/^\s*trenn\S*\s+ei\s+toimu\s*$/i.test(t.reason)) c.append(el('p', 'sub', t.reason)); return c; }
   const hm = { hour: '2-digit', minute: '2-digit' };
   c.append(el('p', 'sub', fmt(t.start, { weekday: 'long' }) + ', ' + fmt(t.start, hm) + '–' + fmt(t.end, hm) + (t.title ? ' · ' + t.title : '')));
   const free = t.capacity - t.taken;
@@ -448,7 +477,13 @@ function adminCard() {
       return n;
     };
     const x = button('✕', () => { plan.rows.splice(i, 1); render(); }); x.setAttribute('aria-label', L.remove + ': ' + (row.date || i + 1));
-    li.append(input('date', 'date', L.date), x, input('time', 'from', L.from), el('span', '', '–'), input('time', 'to', L.to)); ul.append(li);
+    li.append(input('date', 'date', L.date), x);
+    if (row.off) {
+      const n = input('text', 'text', L.offText); n.maxLength = 60; n.className = 'wide'; li.append(n);
+    } else li.append(input('time', 'from', L.from), el('span', '', '–'), input('time', 'to', L.to));
+    const l = el('label', 'tick wide'), k = el('input'); k.type = 'checkbox'; k.id = 'plan-off' + i; k.checked = !!row.off; k.disabled = !!busy;
+    k.onchange = () => { row.off = k.checked; row.text = row.text || 'TRENNI EI TOIMU'; render(); };
+    l.append(k, L.noTraining); li.append(l); ul.append(li);
   });
   c.append(ul);
   const add = button(L.addDate, () => {
@@ -457,7 +492,7 @@ function adminCard() {
   });
   add.disabled = !!busy || plan.rows.length >= 15;
   const go = button(busy === 'admin' ? L.saving : exists ? L.addDates : L.createMonth, async () => {
-    if (await act('admin', 'dates', { month: plan.month, dates: plan.rows })) { plan = null; closeScreen(); }
+    if (await act('admin', 'dates', { month: plan.month, dates: plan.rows.map(r => r.off ? { date: r.date, off: r.text } : { date: r.date, from: r.from, to: r.to }) })) { plan = null; closeScreen(); }
   }, 'p');
   go.disabled = !!busy || !plan.rows.length;
   const r = el('div', 'row'); r.append(add); c.append(r); go.style.marginTop = '12px'; c.append(go);
