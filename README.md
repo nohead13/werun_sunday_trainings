@@ -195,7 +195,7 @@ To block someone, disable their account in Authentication → Users, and delete 
 
 ### Page
 
-The layout is a single column on phones and several columns from 800 px wide. The texts are in the `TEXT` object in `public/index.html`. The page picks Estonian, Russian or English from the browser settings, falls back to English, and remembers a manual choice. Training titles and announcements are shown as written in the sheet.
+The layout is a single column on phones and several columns from 800 px wide, four in a row from 1100 px. The texts are in the `TEXT` object in `public/index.html`. The page picks Estonian, Russian or English from the browser settings, falls back to English, and remembers a manual choice. Training titles and announcements are shown as written in the sheet.
 
 1. Put the `/exec` address in `API_URL` in `public/index.html`.
 2. Publish to Firebase Hosting, `https://werun-prants-team.web.app`:

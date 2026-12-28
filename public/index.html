@@ -92,6 +92,12 @@ select{font:inherit;width:100%;min-height:46px;padding:10px 12px;border-radius:1
 .field{margin-top:14px}
 .err{color:var(--bad);font-weight:600;margin:12px 0 0}
 small{display:block;color:var(--mute);margin-top:8px;font-size:14px}
+/* iPhone рисует поля даты и времени по-своему: добавляет отступы сверх ширины, и они налезают на соседей */
+.dates li>*{min-width:0}
+.dates input[type=date],.dates input[type=time]{-webkit-appearance:none;appearance:none;max-width:100%;margin:0}
+@supports(-webkit-touch-callout:none){
+.dates input[type=date],.dates input[type=time]{padding-left:0;padding-right:0;text-align:center}
+}
 /* Компьютер и планшет: карточки в несколько колонок, форма месяца в одну строку */
 @media(min-width:800px){
 main{max-width:1160px;padding:32px 32px 64px}
@@ -116,6 +122,15 @@ button:hover:not(:disabled),a.b:hover{border-color:var(--main)}
 .dates input[type=text].wide{grid-column:2/5}
 .dates label.wide{grid-column:5;padding-left:8px}
 .dates li>button{grid-column:6}
+}
+/* Четыре тренировки (обычный месяц) в один ряд */
+@media(min-width:1100px){
+main{max-width:1560px}
+#list{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+#list>.card{padding:18px}
+#list .count{font-size:18px}
+#list .slots{gap:4px}
+#list .slots i{font-size:clamp(9px,.85vw,13px);letter-spacing:-.02em}
 }
 </style>
 </head>
