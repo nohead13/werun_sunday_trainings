@@ -54,7 +54,7 @@ This is the most important part, and it must not be broken.
 5. **A cancelled sign-up is struck through, not deleted.** Struck-through names are not counted, and the row stays.
 6. The main list is the first 16 names that are not struck through, from top to bottom. The rest are the waiting list. When a name is struck through, everyone below moves up one place; nobody moves any cells.
 7. Someone who cancelled can sign up again further down. The new entry is the one that counts.
-8. `TRENNI EI TOIMU` in the column or header means the training is cancelled. So does `--------` instead of the time in the header; then the first cell can hold any text, and the page shows it.
+8. `TRENNI EI TOIMU` in the column or header means the training is cancelled. So does `--------` instead of the time in the header; the text can follow the dashes in the header or be the only filled cell of the column, and the page shows it to everyone.
 9. Announcements (clothing, food) are written in a column without a date, to the right of the list. The script takes text there that is longer than 10 characters and not struck through. Such columns are sometimes sign-up lists for other events, and names must not become public: if the column has a header, only the header is used; without a header, a column with more than 3 filled cells is skipped. Announcements are shown for every date on the tab: the sheet does not say which date it belongs to.
 10. The time zone is `Europe/Tallinn`.
 
@@ -96,13 +96,13 @@ This is the most important part, and it must not be broken.
 - When a place becomes free, the person who moves from the waiting list to the main list gets an email in their language: at once if someone cancelled on the page, within about 5 minutes if a name was struck through in the sheet. It works for sign-ups made through the page.
 - Members also get an email about new dates; people signed up for a date get one when it is cancelled, back on, moved to another time or has a new announcement. Everything goes into one email, sent about 5–10 minutes after the last edit of the sheet.
 - The calendar button emails the signed-in person an event (`.ics`, `METHOD:PUBLISH`) for one training. It has no organizer or attendees, so nobody receives "going / not going" replies. It does not sign them up. At most 10 per account in 6 hours, and none when fewer than about 20 emails are left for the day.
-- The first two kinds of email can be turned off in the profile. The emails come from the script owner's Gmail address; Google limits how many can be sent per day.
+- Emails about waiting-list places, new dates and announcements can be turned off in the profile. A cancellation, a new time or a training that is back on is always sent to everyone signed up, the waiting list included. After saving such a change the admin sees which names have no address. The emails come from the script owner's Gmail address; Google limits how many can be sent per day.
 - The Profile button opens the page where members change their name and manage their people.
 - Cancelling strikes through one name. Only names signed up through the page by the same account can be cancelled there; the rest are cancelled in the sheet.
 - One account can use at most 12 rows per training, including cancelled ones, so that nobody fills up the sheet.
 - A name that is already active on that date is refused, so that two people are not confused.
 - Members can expand a training to see the names of everyone signed up. People who are not signed in see only the numbers.
-- The admin has a "+" button that opens the "New month" screen: it suggests all Sundays 15:30–16:45, and dates and times can be changed, removed or added. A date can be marked as having no training, with the text `TRENNI EI TOIMU` or another one. A new month becomes the first tab, formatted like the latest one; for an existing month the dates are added after its last one. Times of existing trainings are changed in the sheet.
+- The admin has a "+" button that opens the "New month" screen: it suggests all Sundays 15:30–16:45, and dates and times can be changed, removed or added. A date can be marked as having no training, with the text `TRENNI EI TOIMU` or another one. The admin also sees "Edit" on every training: change the time, cancel it or bring it back. Only the column header is changed, so the names stay. A new month becomes the first tab, formatted like the latest one; for an existing month the dates are added after its last one. Times of existing trainings are changed in the sheet.
 - The page never writes to the sheet or the database itself: the script checks the login and does it. All of this is off until `FEATURE_WEB_SIGNUP` is `true`.
 
 Get the organiser's consent before turning it on.
@@ -214,7 +214,7 @@ The layout is a single column on phones and several columns from 800 px wide, fo
 - Do not put the sheet's ID or link in code, the README, tests or commits. Do not publish the `#s=` link: if anyone with the link can edit the sheet, it gives that ability to everyone who receives it.
 - The API returns announcement texts to everyone. Google Docs, Sheets and Drive links are cut out of them.
 - Do not put the group code in the repository. Anyone who has the code or an invitation link can join.
-- Firestore holds participants' names, Google user IDs and, unless they turned emails off, email addresses. Keep its rules closed.
+- Firestore holds participants' names, Google user IDs and email addresses. Keep its rules closed.
 - `doGet` must not write anything: anyone can call it.
 - The page keeps the last answer in `localStorage` (`last`) and shows it at once while the fresh one loads; sign-up stays disabled until then. For members this includes names, and signing out erases it.
 

@@ -71,7 +71,7 @@ var MAX_ROWS = 12;  // строк на аккаунт за тренировку:
 
 // Тело запроса: JSON {token, action, ...}. Ответ всегда одной формы: профиль и тренировки.
 function doPost(e) {
-  var out;
+  var out, edited = null;
   try {
     var req = JSON.parse(e.postData.contents), who = verify_(req.token), uid = who.uid;
     // Просто открыли страницу: всё нужное из базы читаем одним заходом
@@ -84,14 +84,15 @@ function doPost(e) {
       else if (req.action === 'signup') signup_(uid, user, req);
       else if (req.action === 'cancel') cancel_(uid, req);
       else if (req.action === 'calendar') sendInvite_(who, req);
-      else if (req.action === 'dates') {
+      else if (req.action === 'dates' || req.action === 'edit') {
         if (!isAdmin_(who)) fail_('not_admin');
-        addDates_(req);
+        if (req.action === 'dates') addDates_(req); else edited = editDate_(req);
       } else fail_('error');
     }
     if (user) user = saveContact_(who, user, req.lang);
     out = memberView_(uid, user, got && got.slice(1));
     out.admin = !!user && isAdmin_(who);
+    if (edited) out.noMail = withoutMail_(edited.key, edited.names);
   } catch (err) {
     if (!err.code) console.error(err);
     out = { ok: false, error: err.code || 'error', name: err.who || '' };
@@ -171,7 +172,7 @@ function saveProfile_(who, user, req) {
 
 // Адрес и язык для писем. Все письма отключены - адрес не храним.
 function saveContact_(who, user, lang) {
-  var email = user.notify === false && user.news === false ? '' : who.email;
+  var email = who.email; // нужен и при отключённых письмах: об отмене и новом времени пишем всем записанным
   lang = MAIL.hasOwnProperty(lang) ? lang : user.lang || 'en';
   if (user.email === email && user.lang === lang) return user;
   user.email = email;
@@ -427,35 +428,64 @@ function collectNews_(trainings, props) {
   return events;
 }
 
-// Кто записан. У отменённой тренировки список не читается, берём последний известный из лога.
-function namesOn_(t, props) {
-  var old = t.cancelled && JSON.parse(props.getProperty('LIST_' + t.key) || 'null');
-  return (old ? old.active : active_(t)).map(norm_);
+// Кто записан, вместе с очередью. У отменённой тренировки берём имена, оставшиеся в колонке,
+// и последний список из лога: при отмене руками текст пишут поверх имён.
+function listOn_(t, props) {
+  if (!t.cancelled) return active_(t);
+  var old = JSON.parse(props.getProperty('LIST_' + t.key) || 'null'), seen = {};
+  return t.kept.concat(old ? old.active : []).filter(function (n) {
+    var k = norm_(n);
+    return seen[k] ? false : seen[k] = true;
+  });
+}
+function namesOn_(t, props) { return listOn_(t, props).map(norm_); }
+
+// Чьё это имя: записал со своего аккаунта или указал в профиле себя либо своего человека
+function owns_(uid, user, own, name) {
+  return own[name] === uid || [user.name].concat(user.people).map(norm_).indexOf(name) >= 0;
 }
 
-// Новые даты - всем участникам, изменения - только записанным на эту дату. Каждому одно письмо.
+// Кому письмо не дойдёт: имя вписано только в таблицу или адреса ещё нет. Показываем админу.
+function withoutMail_(key, names) {
+  try {
+    var own = (dbGet_('signups/current') || {})[key] || {}, users = dbList_('users');
+    return names.filter(function (n) {
+      return !Object.keys(users).some(function (uid) {
+        return uid.charAt(0) !== '_' && users[uid].email && owns_(uid, users[uid], own, norm_(n));
+      });
+    });
+  } catch (err) {
+    console.error(err); // изменение уже записано, ошибкой его не показываем
+    return names;
+  }
+}
+
+// Новые даты - всем участникам, объявления - записанным на эту дату; их можно отключить (news).
+// Отмена, возврат и новое время - всем записанным всегда. Каждому одно письмо.
 function sendNews_(events) {
   if (!events.length) return;
   var owners = dbGet_('signups/current') || {}, users = dbList_('users'), left = MailApp.getRemainingDailyQuota() - 5, missed = 0;
   Object.keys(users).forEach(function (uid) {
     var u = users[uid];
-    if (uid.charAt(0) === '_' || !u.email || u.news === false) return;
-    var mine = [u.name].concat(u.people).map(norm_), m = MAIL[u.lang] || MAIL.en, parts = [], first = '';
+    if (uid.charAt(0) === '_' || !u.email) return;
+    var optional = false, m = MAIL[u.lang] || MAIL.en, parts = [], first = '';
     ['off_', 'time', 'on_', 'fresh', 'note'].forEach(function (type) {
-      var lines = [];
+      var lines = [], must = type !== 'fresh' && type !== 'note';
+      if (!must && u.news === false) return;
       events.forEach(function (e) {
         var own = owners[e.key] || {};
-        var concerns = type === 'fresh' || e.names.some(function (n) { return own[n] === uid || mine.indexOf(n) >= 0; });
+        var concerns = type === 'fresh' || e.names.some(function (n) { return owns_(uid, u, own, n); });
         if (e.type === type && concerns && lines.indexOf(e.line) < 0) lines.push(e.line);
       });
       if (!lines.length) return;
+      if (!must) optional = true;
       first = first || m[type] + (type === 'note' ? '' : ': ' + lines[0].slice(0, 10) + (lines.length > 1 ? ' +' + (lines.length - 1) : ''));
       parts.push(m[type] + ':\n' + lines.join('\n'));
     });
     if (!parts.length) return;
     if (left-- <= 0) { missed++; return; }
     try {
-      MailApp.sendEmail(u.email, first, parts.join('\n\n') + '\n\n' + APP_URL + '\n\n' + m.off, { name: 'WERUN PRANTS TEAM' });
+      MailApp.sendEmail(u.email, first, parts.join('\n\n') + '\n\n' + APP_URL + (optional ? '\n\n' + m.off : ''), { name: 'WERUN PRANTS TEAM' });
     } catch (err) {
       console.error(err);
     }
@@ -470,14 +500,24 @@ var MAX_DATES = 15;
 
 // req.month: '2027-01', req.dates: [{date: '2027-01-03', from: '15:30', to: '16:45'}]
 // или без тренировки: {date: '2027-01-10', off: 'TRENNI EI TOIMU'}
+function isTime_(from, to) {
+  var hm = /^([01]\d|2[0-3]):[0-5]\d$/;
+  return hm.test(from) && hm.test(to) && from < to;
+}
+function offText_(s) {
+  s = s.replace(/\s+/g, ' ').trim();
+  // дату и время в тексте таблица приняла бы за заголовок тренировки
+  if (s.length > 60 || !/\p{L}{2}/u.test(s) || TIME_RE.test(s) || DATE_RE.test(s)) fail_('bad_text');
+  return s;
+}
+
 function checkDates_(req) {
   var list = Array.isArray(req.dates) ? req.dates : [], seen = {};
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(req.month) || !list.length || list.length > MAX_DATES) fail_('bad_date');
   return list.map(function (d) {
-    var m = /^(\d{4}-\d{2})-(\d{2})$/.exec(d.date), hm = /^([01]\d|2[0-3]):[0-5]\d$/;
-    var off = typeof d.off === 'string' ? d.off.replace(/\s+/g, ' ').trim() : null;
-    if (off !== null && (off.length > 60 || !/\p{L}{2}/u.test(off))) fail_('bad_text');
-    if (!m || m[1] !== req.month || (off === null && (!hm.test(d.from) || !hm.test(d.to) || d.from >= d.to))) fail_('bad_date', String(d.date).slice(0, 10));
+    var m = /^(\d{4}-\d{2})-(\d{2})$/.exec(d.date);
+    var off = typeof d.off === 'string' ? offText_(d.off) : null;
+    if (!m || m[1] !== req.month || (off === null && !isTime_(d.from, d.to))) fail_('bad_date', String(d.date).slice(0, 10));
     var y = Number(m[1].slice(0, 4)), mon = Number(m[1].slice(5)), day = new Date(Date.UTC(y, mon - 1, Number(m[2])));
     var key = m[2] + '.' + pad_(mon) + '.' + y;
     if (day.getUTCMonth() !== mon - 1 || time_(key, off === null ? d.from : '23:59') <= Date.now()) fail_('bad_date', key);
@@ -544,6 +584,53 @@ function addDates_(req) {
     CacheService.getScriptCache().remove('trainings');
     lock.releaseLock();
   }
+}
+
+// Меняет одну дату: {key, from, to} - новое время или снова будет, {key, off: 'текст'} - отмена.
+// Пишет только в заголовок колонки, записанные остаются на местах.
+function editDate_(req) {
+  if (!signupOn_()) fail_('signup_off');
+  var off = typeof req.off === 'string' ? offText_(req.off) : null;
+  if (off === null && !isTime_(req.from, req.to)) fail_('bad_date');
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) fail_('busy');
+  try {
+    var t = readTrainings_().filter(function (x) { return x.key === req.key; })[0];
+    if (!t || (!t.cancelled && t.start <= Date.now())) fail_('closed');
+    if (off === null && time_(t.key, req.from) <= Date.now()) fail_('bad_date', t.key);
+    var range = column_(t), cell = range.offset(-1, 0, 1, 1), head = cell.getDisplayValue(), d = head.match(DATE_RE);
+    // колонку могли сдвинуть, пока мы читали
+    if (!d || pad_(d[1]) + '.' + pad_(d[2]) + '.' + d[3] !== t.key) fail_('busy');
+    var props = PropertiesService.getScriptProperties(), saved = 'HEAD_' + t.key;
+    var day = head.slice(0, d.index + d[0].length), hours = req.from + '-' + req.to, next;
+    if (off !== null) {
+      if (!t.cancelled) props.setProperty(saved, head); // чтобы вернуть название, если тренировка всё-таки будет
+      next = day + ' -------- ' + off;
+    } else if (!t.cancelled) next = head.replace(TIME_RE, hours);
+    else {
+      var was = props.getProperty(saved) || '';
+      next = TIME_RE.test(was) ? was.replace(TIME_RE, hours) : day + ' ' + hours;
+    }
+    if (t.cancelled) clearReason_(range, t);
+    cell.setValue(next);
+    SpreadsheetApp.flush();
+    if (off === null) props.deleteProperty(saved);
+    return { key: t.key, names: listOn_(t, props) };
+  } finally {
+    CacheService.getScriptCache().remove('trainings');
+    lock.releaseLock();
+  }
+}
+
+// Убирает «TRENNI EI TOIMU» из самой колонки: там он стоит у дат, созданных без тренировки, и у отменённых вручную.
+function clearReason_(range, t) {
+  var values = range.getDisplayValues().map(function (r) { return r[0].trim(); }), one = values.filter(String).length === 1;
+  values.forEach(function (v, i) {
+    if (!v || !(/ei\s+toimu/i.test(v) || (one && v === t.reason))) return;
+    var cell = range.getCell(i + 1, 1);
+    cell.getMergedRanges().forEach(function (m) { m.breakApart(); });
+    cell.setValue('');
+  });
 }
 
 /* ---------- Firestore: доступ только у скрипта, правила базы закрыты для всех ---------- */
@@ -659,8 +746,11 @@ function parseSheet_(v, lines, sheetId) {
       struck.push(lines[r][c] === 'line-through');
     }
     // Отмена: «ei toimu» в колонке или заголовке, либо «---» вместо времени, тогда текст в первой ячейке любой.
-    var off = names.filter(function (n) { return /ei\s+toimu/i.test(n); })[0] || (/ei\s+toimu/i.test(head) ? 'TRENNI EI TOIMU' : '');
-    if (!off && !tm && /-{3,}/.test(head)) off = names[0] || 'TRENNI EI TOIMU';
+    // Текст может стоять и в заголовке после «---»: так отменяет страница, чтобы не трогать имена.
+    var dashes = tm ? null : head.match(/-{3,}([\s\S]*)$/), filledIn = names.filter(String);
+    var off = dashes && dashes[1].trim() || names.filter(function (n) { return /ei\s+toimu/i.test(n); })[0] || (/ei\s+toimu/i.test(head) ? 'TRENNI EI TOIMU' : '');
+    // Причину видят все, поэтому ячейка считается текстом, только если она в колонке одна: иначе это имена
+    if (!off && dashes) off = filledIn.length === 1 ? filledIn[0] : 'TRENNI EI TOIMU';
     var cancelled = !!off;
     if (!tm && !cancelled) continue; // дата есть, времени ещё нет
     var day = pad_(d[1]) + '.' + pad_(d[2]) + '.' + d[3];
@@ -669,7 +759,8 @@ function parseSheet_(v, lines, sheetId) {
       start: time_(day, tm ? pad_(tm[1]) + ':' + tm[2] : '00:00'),
       end: time_(day, tm ? pad_(tm[3]) + ':' + tm[4] : '23:59'),
       title: tm ? head.slice(head.indexOf(tm[0]) + tm[0].length).trim() : '',
-      cancelled: cancelled, reason: off, names: cancelled ? [] : names, struck: struck, notes: notes
+      cancelled: cancelled, reason: off, names: cancelled ? [] : names, struck: struck,
+      kept: !cancelled ? [] : names.filter(function (n, i) { return n && !struck[i] && n !== off && !/ei\s+toimu/i.test(n); }), notes: notes
     });
   }
   return out;
@@ -901,10 +992,11 @@ function autoRegister_(t, me, pos, seen) {
 
 /* ---------- Запись в общую таблицу ---------- */
 
+// Высота по struck: у отменённой тренировки names пуст
 function column_(t) {
   var sheet = SpreadsheetApp.openById(spreadsheetId_()).getSheets()
     .filter(function (s) { return s.getSheetId() === t.sheetId; })[0];
-  return sheet.getRange(t.firstRow, t.col, t.names.length, 1);
+  return sheet.getRange(t.firstRow, t.col, t.struck.length, 1);
 }
 
 // Перечитываем прямо перед записью: люди правят таблицу и руками.

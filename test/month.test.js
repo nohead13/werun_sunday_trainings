@@ -8,9 +8,10 @@ function Sheet(name,cells,merges=[]){const s={id:nextId++,name,cells,merges,w:{}
  Object.assign(s,{getName:()=>s.name,getSheetId:()=>s.id,getLastRow:()=>used(0),getLastColumn:()=>used(1),getMaxRows:()=>s.maxR,getMaxColumns:()=>s.maxC,
   getColumnWidth:c=>s.w[c]||100,setColumnWidths:(c,n,w)=>{for(let i=0;i<n;i++)s.w[c+i]=w},
   insertColumnsAfter(c,n){const o={};for(const k in s.cells){const [r,x]=k.split(',').map(Number);o[r+','+(x>c?x+n:x)]=s.cells[k]}s.cells=o;s.maxC+=n},
-  getRange(r,c,h=1,w=1){A(r+h-1<=s.maxR&&c+w-1<=s.maxC,'за границей листа');const each=f=>{for(let i=0;i<h;i++)for(let j=0;j<w;j++)f(at(r+i,c+j),i,j)};
+  getRange(r,c,h=1,w=1){A(h>0&&w>0,'пустой диапазон');A(r+h-1<=s.maxR&&c+w-1<=s.maxC,'за границей листа');const each=f=>{for(let i=0;i<h;i++)for(let j=0;j<w;j++)f(at(r+i,c+j),i,j)};
    const read=k=>Array.from({length:h},(_,i)=>Array.from({length:w},(_,j)=>at(r+i,c+j)[k]));
-   return{h,w,at:(i,j)=>at(r+i,c+j),getDisplayValues:()=>read('v'),getFontLines:()=>read('line'),breakApart(){s.merges=[]},clearNote(){},
+   return{h,w,at:(i,j)=>at(r+i,c+j),getDisplayValues:()=>read('v'),getDisplayValue:()=>at(r,c).v,offset:(i,j,a,b)=>s.getRange(r+i,c+j,a,b),getCell:(i,j)=>s.getRange(r+i-1,c+j-1),
+    getMergedRanges:()=>s.merges.filter(m=>Array.isArray(m)&&r>=m[0]&&r<m[0]+m[2]&&c>=m[1]&&c<m[1]+m[3]).map(m=>({breakApart(){s.merges=s.merges.filter(x=>x!==m)}})),getFontLines:()=>read('line'),breakApart(){s.merges=[]},clearNote(){},
     clear(){A.equal(s.merges.length,0);each(x=>Object.assign(x,{v:'',line:'none',bg:''}))},setFontLine:l=>each(x=>x.line=l),
     copyTo(t,o){A(o.formatOnly);for(let i=0;i<t.h;i++)for(let j=0;j<t.w;j++){const a=at(r+i,c);Object.assign(t.at(i,j),{line:a.line,bg:a.bg})}},
     merge(){s.merges.push([r,c,h,w]);return this},setValue(v){at(r,c).v=v.replace(/^'/,'');at(r,c).raw=v;return this},setHorizontalAlignment(){return this},setVerticalAlignment(){return this},setWrap(){return this},
@@ -21,7 +22,7 @@ function dets(){const c={};const put=(r,k,v,line='none')=>c[r+','+k]={v,line,bg:
  for(let i=1;i<=25;i++){put(4+i,2,i===17?'OOTELIST: 17':''+i);put(4+i,3,i<4?'Nimi'+i:'',i===2?'line-through':'none');put(4+i,4,i<6?'Nimi'+i:'')}
  const s=Sheet('Dets 26',c,['E5:E20']);s.w[3]=180;return s}
 const ctx={console,JSON,Date:D,Math,String,Number,SpreadsheetApp:{openById:()=>book,flush(){}},CacheService:{getScriptCache:()=>({get:()=>null,put(){},remove(){}})},
- LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},PropertiesService:{getScriptProperties:()=>({getProperty:k=>k in props?props[k]:null})},
+ LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},PropertiesService:{getScriptProperties:()=>({getProperty:k=>k in props?props[k]:null,setProperty:(k,v)=>props[k]=v,deleteProperty:k=>{delete props[k]}})},
  Session:{getEffectiveUser:()=>({getEmail:()=>'Owner@example.com'})},
  Utilities:{parseDate:s=>{const m=s.match(/\d+/g).map(Number);return new Date(Date.UTC(m[2],m[1]-1,m[0],m[3]-2,m[4]))}}};
 vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(__dirname,'../apps-script/Code.gs'),'utf8'),ctx);
@@ -50,6 +51,23 @@ A.deepEqual(book.list[0].merges,[[5,4,16,1],[5,5,16,1]]);ts=ctx.readTrainings_()
 A.deepEqual(ts.map(t=>ctx.publicView_(t,'').reason),['','TRENNI EI TOIMU','=Jõulupaus']);A.equal(ts[2].names.length,0);
 add('2027-02',{date:'2027-02-28',off:'Paus'});A.equal(ctx.readTrainings_()[3].reason,'Paus');
 for(const off of ['','--','x'.repeat(61)])err(()=>add('2027-03',{date:'2027-03-07',off}),'bad_text');
+// a text that looks like a date or time would be read as a training
+for(const off of ['algus 10:00-11:00','vaata 10.01.2027'])err(()=>add('2027-03',{date:'2027-03-07',off}),'bad_text');
+// edit a date: new time keeps names and title; cancel keeps names and shows no name to others; back on restores the title
+{const ed=x=>ctx.editDate_(x),T=k=>ctx.readTrainings_().find(t=>t.key===k),H=(c='4,3')=>book.list[0].cells[c].v,col=()=>JSON.stringify(Array.from({length:25},(_,i)=>[book.list[0].cells[(5+i)+',3'].v,book.list[0].cells[(5+i)+',3'].line]));
+reset();add('2027-01',day('2027-01-03'),day('2027-01-10'));book.list[0].cells['4,3'].v=' P 03.01.2027 15:30-16:45 "WOD"';
+['Anna','Peeter','Liis'].forEach((n,i)=>book.list[0].cells[(5+i)+',3'].v=n);book.list[0].cells['6,3'].line='line-through';const was=col();
+ed({key:'03.01.2027',from:'18:00',to:'19:15'});A.equal(H(),' P 03.01.2027 18:00-19:15 "WOD"');A.equal(col(),was);A.equal(T('03.01.2027').title,'"WOD"');
+A.equal(JSON.stringify(ed({key:'03.01.2027',off:'Koolivaheaeg'})),JSON.stringify({key:'03.01.2027',names:['Anna','Liis']}));A.equal(H(),' P 03.01.2027 -------- Koolivaheaeg');A.equal(col(),was);let t=T('03.01.2027');A(t.cancelled);A.equal(t.reason,'Koolivaheaeg');A.equal(H('4,4'),' P 10.01.2027 15:30-16:45');
+ed({key:'03.01.2027',off:'TRENNI EI TOIMU'});A.equal(T('03.01.2027').reason,'TRENNI EI TOIMU');A.equal(col(),was);
+A.equal(ed({key:'03.01.2027',from:'16:00',to:'17:00'}).names.join(),'Anna,Liis');A.equal(H(),' P 03.01.2027 16:00-17:00 "WOD"');A.equal(col(),was);t=T('03.01.2027');A(!t.cancelled);A.equal(t.names[0],'Anna');A(!('HEAD_03.01.2027' in props));
+// dashes typed by hand over a list of names: no name becomes the public text
+book.list[0].cells['4,3'].v=' P 03.01.2027 --------';A.equal(T('03.01.2027').reason,'TRENNI EI TOIMU');
+// a date created without training: the big cell is split and emptied
+reset();add('2027-02',{date:'2027-02-07',off:'Paus'},day('2027-02-14'));ed({key:'07.02.2027',from:'15:30',to:'16:45'});
+A.equal(H(),' P 07.02.2027 15:30-16:45');A.equal(book.list[0].cells['5,3'].v,'');A.equal(book.list[0].merges.length,0);A(!T('07.02.2027').cancelled);
+const same=filled(book.list[0]);err(()=>ed({key:'07.02.2027',from:'17:00',to:'16:00'}),'bad_date');err(()=>ed({key:'07.02.2027',off:'-'}),'bad_text');err(()=>ed({key:'01.02.2027',off:'Paus'}),'closed');
+props.FEATURE_WEB_SIGNUP='';err(()=>ed({key:'07.02.2027',off:'Paus'}),'signup_off');A.equal(filled(book.list[0]),same)}
 // more dates than the sheet has columns
 reset();add('2027-01',...Array.from({length:15},(_,i)=>day('2027-01-'+String(i+10))));A.equal(ctx.readTrainings_().length,15);
 // bad input changes nothing

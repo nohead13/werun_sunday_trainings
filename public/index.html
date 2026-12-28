@@ -92,11 +92,14 @@ select{font:inherit;width:100%;min-height:46px;padding:10px 12px;border-radius:1
 .field{margin-top:14px}
 .err{color:var(--bad);font-weight:600;margin:12px 0 0}
 small{display:block;color:var(--mute);margin-top:8px;font-size:14px}
+.edit{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+.edit input:not([type=checkbox]){width:100%;min-width:0;min-height:46px;padding:10px 8px}
+.times{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center}
 /* iPhone рисует поля даты и времени по-своему: добавляет отступы сверх ширины, и они налезают на соседей */
 .dates li>*{min-width:0}
-.dates input[type=date],.dates input[type=time]{-webkit-appearance:none;appearance:none;max-width:100%;margin:0}
+.edit input[type=time],.dates input[type=date],.dates input[type=time]{-webkit-appearance:none;appearance:none;max-width:100%;margin:0}
 @supports(-webkit-touch-callout:none){
-.dates input[type=date],.dates input[type=time]{padding-left:0;padding-right:0;text-align:center}
+.edit input[type=time],.dates input[type=date],.dates input[type=time]{padding-left:0;padding-right:0;text-align:center}
 }
 /* Компьютер и планшет: карточки в несколько колонок, форма месяца в одну строку */
 @media(min-width:800px){
@@ -188,10 +191,11 @@ const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 
 const TEXT = {
   et: {
     locale: 'et',
+    edit: 'Muuda', close: 'Sulge', editHint: 'Kõik jäävad nimekirja ja saavad e-kirja. Pärast salvestamist on näha, kellel aadressi ei ole.', sureOff: n => 'Kas jätta treening ära? Kirjas on inimesi: ' + n + '.',
     refreshing: 'Uuendan…', oldData: d => 'Uuendamine ei õnnestunud. Andmed seisuga ' + d + '.',
     toCalendar: 'Saada kalendri jaoks e-kiri', sending: 'Saadan…', mailSent: m => 'Kiri saadeti aadressile ' + m + '. Ava kiri ja lisa treening kalendrisse.',
     noTraining: 'Trenni ei toimu', offText: 'Tekst tabelis',
-    mails: 'Kirjad', notify: 'Sain ootelistist koha', news: 'Uued kuupäevad ja muudatused',
+    mails: 'Kirjad', notify: 'Sain ootelistist koha', news: 'Uued kuupäevad ja teated', mailAlways: 'Ärajäämisest ja uuest kellaajast kirjutame kõigile registreerunutele.', allMail: 'Salvestatud. Kõik kirjas olijad saavad e-kirja 5–10 minuti pärast.', noMail: n => 'Salvestatud. E-kiri läheb välja 5–10 minuti pärast, aga nende aadressi ei ole, teavita neid ise: ' + n + '.',
     gone: 'Loobusid', icon: 'Minu ikoon', useInitials: 'Initsiaalid', usePhoto: 'Google’i foto', iconHint: 'Seda näevad ainult sisselogitud osalejad.',
     whoGoes: 'Kes on kirjas',
     profile: 'Profiil', back: 'Treeningute juurde', addPeople: 'Lisa oma inimesi',
@@ -221,10 +225,11 @@ const TEXT = {
   },
   ru: {
     locale: 'ru',
+    edit: 'Изменить', close: 'Закрыть', editHint: 'Все останутся в списке и получат письмо. После сохранения покажу, у кого нет адреса.', sureOff: n => 'Отменить тренировку? Записано людей: ' + n + '.',
     refreshing: 'Обновляю…', oldData: d => 'Не удалось обновить. Данные на ' + d + '.',
     toCalendar: 'Прислать в календарь', sending: 'Отправляю…', mailSent: m => 'Письмо отправлено на ' + m + '. Откройте письмо и добавьте тренировку в календарь.',
     noTraining: 'Тренировки не будет', offText: 'Текст в таблице',
-    mails: 'Письма', notify: 'Мне досталось место из очереди', news: 'Новые даты и изменения',
+    mails: 'Письма', notify: 'Мне досталось место из очереди', news: 'Новые даты и объявления', mailAlways: 'Об отмене и новом времени пишем всем записанным.', allMail: 'Сохранено. Все из списка получат письмо через 5–10 минут.', noMail: n => 'Сохранено. Письма уйдут через 5–10 минут, но у этих людей нет адреса, предупредите их сами: ' + n + '.',
     gone: 'Отменили', icon: 'Мой значок', useInitials: 'Инициалы', usePhoto: 'Фото Google', iconHint: 'Его видят только вошедшие участники.',
     whoGoes: 'Кто записан',
     profile: 'Профиль', back: 'К тренировкам', addPeople: 'Добавить своих людей',
@@ -255,10 +260,11 @@ const TEXT = {
   },
   en: {
     locale: 'en-GB',
+    edit: 'Edit', close: 'Close', editHint: 'Everyone stays on the list and gets an email. After saving you will see who has no address.', sureOff: n => 'Cancel the training? People signed up: ' + n + '.',
     refreshing: 'Updating…', oldData: d => 'Could not update. Data as of ' + d + '.',
     toCalendar: 'Email me the calendar event', sending: 'Sending…', mailSent: m => 'The email was sent to ' + m + '. Open the email and add the training to your calendar.',
     noTraining: 'No training', offText: 'Text in the sheet',
-    mails: 'Emails', notify: 'I got a place from the waiting list', news: 'New dates and changes',
+    mails: 'Emails', notify: 'I got a place from the waiting list', news: 'New dates and announcements', mailAlways: 'Everyone signed up is told about a cancellation or a new time.', allMail: 'Saved. Everyone on the list gets an email in 5–10 minutes.', noMail: n => 'Saved. The emails go out in 5–10 minutes, but these people have no address, please tell them yourself: ' + n + '.',
     gone: 'Cancelled', icon: 'My icon', useInitials: 'Initials', usePhoto: 'Google photo', iconHint: 'Only signed-in members can see it.',
     whoGoes: 'Who is signed up',
     profile: 'Profile', back: 'Back to trainings', addPeople: 'Add my people',
@@ -303,10 +309,49 @@ function demo() {
   ];
 }
 
+// Админ меняет время или отменяет тренировку прямо на её карточке
+let told = null; // после сохранения: { key, names } - кого письмо не найдёт
+let edit = null; // { key, from, to, off, text }
+function editor(c, t) {
+  if (!canSignUp() || !session.admin) return;
+  const hm = ms => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(ms), at = t.key + '/edit';
+  if (!edit || edit.key !== t.key) {
+    if (told && told.key === t.key) c.append(el('p', 'note', told.names.length ? L.noMail(told.names.join(', ')) : L.allMail));
+    const r = el('div', 'row'), b = button(L.edit, () => {
+      const like = t.cancelled ? state.find(x => !x.cancelled) : t; // у отменённой времени нет, берём обычное
+      edit = { key: t.key, from: like ? hm(like.start) : '15:30', to: like ? hm(like.end) : '16:45', off: t.cancelled, text: t.reason || 'TRENNI EI TOIMU' };
+      problem = null; told = null; render();
+      const first = document.getElementById(t.cancelled ? 'edit-off' : 'edit-from'); if (first) first.focus();
+    });
+    b.setAttribute('aria-label', L.edit + ': ' + fmt(t.start, { day: 'numeric', month: 'long' })); r.append(b); c.append(r);
+    return;
+  }
+  const f = el('form', 'edit');
+  const field = (type, key, name) => {
+    const n = el('input'); n.type = type; n.id = 'edit-' + key; n.value = edit[key]; n.required = true; n.disabled = locked();
+    n.setAttribute('aria-label', name); n.oninput = () => { edit[key] = n.value; }; return n;
+  };
+  if (edit.off) { const n = field('text', 'text', L.offText); n.maxLength = 60; f.append(n); }
+  else { const r = el('div', 'times'); r.append(field('time', 'from', L.from), el('span', '', '–'), field('time', 'to', L.to)); f.append(r); }
+  const l = el('label', 'tick'), k = el('input'); k.type = 'checkbox'; k.id = 'edit-off'; k.checked = edit.off; k.disabled = locked();
+  k.onchange = () => { edit.off = k.checked; render(); };
+  l.append(k, L.noTraining); f.append(l);
+  const save = el('button', 'p', busy === at ? L.saving : L.rename); save.disabled = locked();
+  const r = el('div', 'row'); r.append(save, button(L.close, () => { edit = null; problem = null; render(); }));
+  f.append(el('small', '', L.editHint), r);
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const people = t.taken + t.waiting;
+    if (edit.off && !t.cancelled && people && !confirm(L.sureOff(people))) return;
+    if (await act(at, 'edit', edit.off ? { key: t.key, off: edit.text } : { key: t.key, from: edit.from, to: edit.to })) { told = people || session.noMail.length ? { key: t.key, names: session.noMail } : null; edit = null; render(); }
+  };
+  c.append(f); showProblem(at, c);
+}
+
 function card(t) {
   const c = el('section', 'card');
   c.append(el('h2', '', fmt(t.start, { day: 'numeric', month: 'long' })));
-  if (t.cancelled) { c.append(el('p', 'count', L.cancelled)); if (t.reason && !/^\s*trenn\S*\s+ei\s+toimu\s*$/i.test(t.reason)) c.append(el('p', 'sub', t.reason)); return c; }
+  if (t.cancelled) { c.append(el('p', 'count', L.cancelled)); if (t.reason && !/^\s*trenn\S*\s+ei\s+toimu\s*$/i.test(t.reason)) c.append(el('p', 'sub', t.reason)); editor(c, t); return c; }
   const hm = { hour: '2-digit', minute: '2-digit' };
   c.append(el('p', 'sub', fmt(t.start, { weekday: 'long' }) + ', ' + fmt(t.start, hm) + '–' + fmt(t.end, hm) + (t.title ? ' · ' + t.title : '')));
   const free = t.capacity - t.taken;
@@ -332,6 +377,7 @@ function card(t) {
     if (mailed.has(t.key)) c.append(el('p', 'me', L.mailSent(auth.currentUser().email || '')));
     showProblem(t.key + '/mail', c);
   }
+  editor(c, t);
   if (!SHEET_URL && !canSignUp() && !FIREBASE) c.append(el('small', '', L.noSheet));
   if (!webSignup) c.append(el('small', '', L.cantCome));
   return c;
@@ -652,6 +698,7 @@ function account() {
       i.onchange = () => act('account', 'profile', { name: p.name, people: p.people, [key]: i.checked });
       l.append(i, text); c.append(l);
     });
+    c.append(el('small', '', L.mailAlways));
     const h = el('h3', '', L.people); h.style.marginTop = '26px'; c.append(h);
     const ul = el('ul', 'who');
     p.people.forEach(n => {
@@ -691,7 +738,7 @@ async function startAuth() {
   fb.onAuthStateChanged(a, user => {
     if (user && session && who === user.uid) { load(); return; } // тот же человек: прошлые данные уже на экране
     if (!user && !signedIn) { render(); return; } // открытый список уже загружается
-    signedIn = !!user; problem = null; plan = null;
+    signedIn = !!user; problem = null; plan = null; edit = null; told = null;
     if (session) { // вышел или сменил аккаунт: имена убираем сразу
       session = null; who = ''; forget();
       if (Array.isArray(state)) state = state.map(({ names, gone, photos, mine, ...open }) => open);

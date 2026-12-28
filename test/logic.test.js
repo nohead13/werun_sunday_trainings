@@ -126,7 +126,7 @@ A.deepEqual(post('g:1','profile',{name:'Anna Tamm',people:['Peeter','Õie-Liis']
 let r1=post('g:1','signup',{key:D1,names:['Anna Tamm','Peeter','Õie-Liis']}).trainings[0];
 A.deepEqual([at(15),at(16),at(17)],['Anna Tamm','Peeter','Õie-Liis']);
 A.deepEqual(r1.mine.map(p=>p.name+p.list+p.place+p.own),['Anna Tammmain15true','Peetermain16true','Õie-Liiswait1true']);
-A.deepEqual(r1.names.slice(13),['P14','Anna Tamm','Peeter','Õie-Liis']);err(post('g:1','dates',{month:'2027-01',dates:[]}),'not_admin');
+A.deepEqual(r1.names.slice(13),['P14','Anna Tamm','Peeter','Õie-Liis']);err(post('g:1','dates',{month:'2027-01',dates:[]}),'not_admin');err(post('g:1','edit',{key:D1,off:'Paus'}),'not_admin');
 err(post('g:1','signup',{key:D1,names:['Peeter']}),'name_taken');err(post('g:1','signup',{key:D1,names:['P1']}),'error');
 A.deepEqual(post('g:2','me').trainings[0].mine,[]);
 // cancel one: only that name is struck, the waiting one moves up; others' names are protected
@@ -193,8 +193,18 @@ A.deepEqual(news(),['u1@example.com|Новое время: 27.12.2026']);A(sent[
 sent=[];{const p=grid[4][2];grid[4][2]='TRENNI EI TOIMU';ctx.tick();ctx.tick();ctx.tick();A.deepEqual(news(),['u1@example.com|Тренировка отменена: 27.12.2026']);grid[4][2]=p;ctx.tick();ctx.tick();A.deepEqual(news(),['u1@example.com|Тренировка всё-таки будет: 27.12.2026','u1@example.com|Тренировка отменена: 27.12.2026']);}
 // Google's daily limit: no crash, no repeats
 sent=[];quota=6;ctx.console={error(){},log(){}};grid.forEach((row,i)=>{row[5]=i===3?' P 10.01.2027 15:30-16:45':''});ctx.tick();ctx.tick();ctx.tick();A.equal(sent.length,1);quota=100;ctx.console=console;
-// both kinds off -> address is not stored
-post('g:2','profile',{name:'Boris',notify:false,news:false});A(!db['users/2'].fields.json.stringValue.includes('@'));
+// cancelled in the header, minutes after the last sign-up: everyone on the list is told, waiting list and switched-off news included;
+// announcements stay optional; names without an address are listed for the admin
+make(15);on();sent=[];for(const [id,name] of [['1','Anna'],['2','Boris'],['3','Karl'],['4','Olga']])post('g:'+id,'join',{name,lang:'ru',code:'test_code'});
+post('g:2','profile',{name:'Boris',lang:'ru',notify:false,news:false});ctx.tick();ctx.tick();
+post('g:1','signup',{key:D1,names:['Anna'],lang:'ru'});post('g:2','signup',{key:D1,names:['Boris'],lang:'ru'});post('g:3','signup',{key:D1,names:['Karl'],lang:'ru'});post('g:3','cancel',{key:D1,name:'Karl',lang:'ru'});
+let bare=ctx.withoutMail_(D1,ctx.readTrainings_()[0].names.filter(n=>n&&n!=='Karl'));A.equal(bare.length,15);A(!bare.includes('Anna')&&!bare.includes('Boris'));
+grid[3][2]=' P 27.12.2026 -------- Koolivaheaeg';A.equal(ctx.listOn_(ctx.readTrainings_()[0],{getProperty:()=>null}).length,17);
+ctx.tick();ctx.tick();ctx.tick();A.deepEqual(news(),['u1@example.com|Тренировка отменена: 27.12.2026','u2@example.com|Тренировка отменена: 27.12.2026']);
+A(sent[0].includes('Koolivaheaeg')&&!sent[0].includes('отключить')&&!sent[0].includes('P1'));
+sent=[];grid[3][2]=HEAD.replace('15:30','16:00');ctx.tick();ctx.tick();ctx.tick();A.equal(sent.length,2);
+sent=[];grid[4][3]='Принесите коврик, пожалуйста';ctx.tick();ctx.tick();ctx.tick();A.deepEqual(news(),['u1@example.com|Объявление']);
+A(!JSON.stringify(ctx.doGet({parameter:{}})).includes('kept'));
 // with login on, the public API no longer answers "is this person coming?"
 make(5);on();A.equal(JSON.parse(ctx.doGet({parameter:{name:'P1'}})).trainings[0].me,null);
 // someone removed from the profile can still be cancelled
