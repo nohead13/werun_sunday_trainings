@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <title>Воскресные тренировки</title>
 <style>
-:root{--bg:#eef1f4;--card:#fff;--ink:#14202b;--mute:#566573;--line:#d3dae0;--main:#0b6e5f;--note:#ffe08a;--noteink:#3b2c00;--bad:#a3261b}
+:root{color-scheme:light dark;--bg:#eef1f4;--card:#fff;--ink:#14202b;--mute:#566573;--line:#d3dae0;--main:#0b6e5f;--note:#ffe08a;--noteink:#3b2c00;--bad:#a3261b}
 @media(prefers-color-scheme:dark){:root{--bg:#10181f;--card:#1a252e;--ink:#eef3f6;--mute:#a3b1bc;--line:#36444f;--main:#58c9b4;--note:#5a4510;--noteink:#ffeebc;--bad:#ff9b8f}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -36,7 +36,18 @@ input{font:inherit;flex:1;min-width:0;padding:10px 12px;border-radius:10px;borde
 button.p{background:var(--main);border-color:var(--main);color:var(--card);width:100%}
 button:disabled{opacity:.5;cursor:default}
 h3{font-size:19px;margin:0}
-[hidden]{display:none}
+[hidden]{display:none!important}
+.tools{display:flex;gap:8px}
+.prof{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;min-width:44px;padding:6px 11px;font-size:15px}
+#month{background:var(--main);border-color:var(--main);color:var(--card)}
+details{margin-top:14px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+summary{display:flex;align-items:center;justify-content:space-between;min-height:46px;font-weight:600;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"";width:9px;height:9px;margin:0 6px 4px;border:solid var(--mute);border-width:0 2px 2px 0;transform:rotate(45deg)}
+details[open] summary::after{margin:4px 6px 0;transform:rotate(225deg)}
+details[open]{padding-bottom:12px}
+.person{display:flex;align-items:center;gap:12px;min-width:0}
+.who .person .ava,.ava{display:grid;place-items:center;flex:none;width:38px;height:38px;border-radius:50%;background:var(--main);color:var(--card);font-size:15px;font-weight:700}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
 .who+button{margin-top:12px}
 .who{list-style:none;margin:16px 0 0;padding:0}
@@ -45,6 +56,16 @@ h3{font-size:19px;margin:0}
 .who label{display:flex;align-items:center;gap:12px;flex:1;min-height:46px;margin:0}
 .who input{flex:none;width:22px;height:22px;accent-color:var(--main)}
 .who button{flex:none}
+ol.names{columns:2;column-gap:20px;margin:0;padding:0;list-style:none;font-size:16px}
+.names li{display:flex;gap:8px;padding:3px 0;break-inside:avoid;overflow-wrap:anywhere}
+.names li span{min-width:1.5em;color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}
+.names .mine{font-weight:700}
+h4{font-size:15px;color:var(--mute);margin:14px 0 4px}
+.dates{list-style:none;margin:14px 0 0;padding:0}
+.dates li{display:grid;grid-template-columns:1fr auto 1fr auto;gap:8px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.dates input[type=date]{grid-column:1/4}
+.dates input{width:100%;min-height:46px;padding:10px 8px}
+select{font:inherit;width:100%;min-height:46px;padding:10px 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink)}
 .field{margin-top:14px}
 .err{color:var(--bad);font-weight:600;margin:12px 0 0}
 small{display:block;color:var(--mute);margin-top:8px;font-size:14px}
@@ -59,6 +80,10 @@ small{display:block;color:var(--mute);margin-top:8px;font-size:14px}
 <button type="button" data-lang="ru" lang="ru" aria-label="Русский язык">RU</button>
 <button type="button" data-lang="en" lang="en" aria-label="English">EN</button>
 </div>
+<div class="tools">
+<button type="button" id="month" class="prof" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+<button type="button" id="profile" class="prof" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg><span data-t="profile">Профиль</span></button>
+</div>
 </header>
 <p id="status" class="sr" role="status"></p>
 <div id="list"><p class="sub" data-t="loading">Загружаю…</p></div>
@@ -71,10 +96,15 @@ small{display:block;color:var(--mute);margin-top:8px;font-size:14px}
 </main>
 <script>
 // Сюда вставить адрес веб-приложения Apps Script (заканчивается на /exec)
-const API_URL = '';
+const API_URL = 'https://script.google.com/macros/s/AKfycbzUGqzk1YdqOkueZMW_Z_0VFHJaLQ5xeiv-urNPxykOd0W0c9khDaNFu2ivulxBgUuO/exec';
 // Настройки веб-приложения Firebase: { apiKey, authDomain, projectId, appId }. Они не секретны. null = вход выключен
-const FIREBASE = null;
-const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/12.7.0/';
+const FIREBASE = {
+  apiKey: 'AIzaSyDjTsmyQwxkMWB7Q44bxAheqkIJBa2Klwg',
+  authDomain: 'werun-prants-team.firebaseapp.com',
+  projectId: 'werun-prants-team',
+  appId: '1:613972787536:web:a9c03027e081d4ce806c55'
+};
+const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/13.5.1/';
 const TZ = 'Europe/Tallinn';
 const list = document.getElementById('list'), input = document.getElementById('name');
 try { input.value = localStorage.getItem('name') || ''; } catch (e) {}
@@ -93,6 +123,10 @@ const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 
 const TEXT = {
   et: {
     locale: 'et',
+    whoGoes: 'Kes on kirjas',
+    profile: 'Profiil', back: 'Treeningute juurde', addPeople: 'Lisa oma inimesi',
+    queue: 'Ootelist', newMonth: 'Uus kuu', month: 'Kuu', monthExists: 'See kuu on juba olemas, uued kuupäevad lisatakse sinna.', date: 'Kuupäev', from: 'Algus', to: 'Lõpp',
+    addDate: 'Lisa kuupäev', createMonth: 'Loo kuu', addDates: 'Lisa kuupäevad',
     saving: 'Salvestan…', done: 'Salvestatud', retry: 'Proovi uuesti',
     signInHint: 'Registreerumiseks logi sisse Google’i kontoga.', signIn: 'Logi sisse Google’iga', signOut: 'Logi välja',
     signInFailed: 'Sisselogimine ei õnnestunud. Kui avasid lehe vestlusrakenduses, ava see Safaris või Chrome’is.',
@@ -101,7 +135,7 @@ const TEXT = {
     pMain: 'põhinimekirjas', pWait: n => 'ootelistis, koht ' + n, wouldMain: 'saab koha', wouldWait: n => 'läheb ootelisti, koht ' + n, byHand: 'Lisatud otse tabelis, tühista seal.',
     people: 'Minu inimesed', peopleHint: 'Lisa pereliikmed või kaaslased, keda soovid registreerida.', newPerson: 'Lisa nimi', add: 'Lisa', remove: 'Eemalda', rename: 'Salvesta',
     invite: 'Kopeeri kutse link', copied: 'Link kopeeritud', inviteHint: 'Lingi saaja saab liituda ilma koodita. Jaga seda ainult oma grupi inimestega.',
-    errors: { too_many_changes: 'Selle treeningu jaoks on liiga palju muudatusi. Kirjuta korraldajale.', auth: 'Logi uuesti sisse.', bad_code: 'Kood või kutse ei sobi.', bad_name: 'Nimes võivad olla ainult tähed, tühikud, punkt ja sidekriips.', too_many_tries: 'Liiga palju katseid. Proovi tunni aja pärast uuesti.',
+    errors: { not_admin: 'Seda saab teha ainult administraator.', no_sample: 'Tabelis pole sobivat näidisveergu.', bad_date: n => 'Kontrolli kuupäeva ja kellaaega' + (n ? ': ' + n : '') + '.', date_exists: n => 'See kuupäev on juba olemas: ' + n + '.', too_many_changes: 'Selle treeningu jaoks on liiga palju muudatusi. Kirjuta korraldajale.', auth: 'Logi uuesti sisse.', bad_code: 'Kood või kutse ei sobi.', bad_name: 'Nimes võivad olla ainult tähed, tühikud, punkt ja sidekriips.', too_many_tries: 'Liiga palju katseid. Proovi tunni aja pärast uuesti.',
       name_taken: n => 'Nimi „' + n + '“ on juba nimekirjas. Täpsusta nime, näiteks lisa perekonnanime algustäht.', too_many: 'Ühe konto kohta saab olla kuni 6 inimest.', busy: 'Tabelit muudeti samal ajal. Proovi uuesti.',
       full: 'Tabelis pole enam vabu ridu.', closed: 'Sellele treeningule ei saa enam registreeruda ega registreeringut muuta.', signup_off: 'Lehe kaudu registreerumine on välja lülitatud.', not_yours: 'Selle nime saab tühistada ainult tabelis.', error: 'Midagi läks valesti. Proovi uuesti.' }, heading: 'Pühapäevased treeningud', loading: 'Laadin…',
     myName: 'Minu nimi', check: 'Kontrolli',
@@ -117,6 +151,10 @@ const TEXT = {
   },
   ru: {
     locale: 'ru',
+    whoGoes: 'Кто записан',
+    profile: 'Профиль', back: 'К тренировкам', addPeople: 'Добавить своих людей',
+    queue: 'Очередь', newMonth: 'Новый месяц', month: 'Месяц', monthExists: 'Этот месяц уже есть, новые даты добавятся в него.', date: 'Дата', from: 'Начало', to: 'Конец',
+    addDate: 'Добавить дату', createMonth: 'Создать месяц', addDates: 'Добавить даты',
     saving: 'Сохраняю…', done: 'Сохранено', retry: 'Повторить',
     signInHint: 'Чтобы записаться, войдите через Google.', signIn: 'Войти через Google', signOut: 'Выйти',
     signInFailed: 'Не удалось войти. Если вы открыли страницу внутри мессенджера, откройте её в Safari или Chrome.',
@@ -125,7 +163,7 @@ const TEXT = {
     pMain: 'в основном составе', pWait: n => 'в очереди, номер ' + n, wouldMain: 'место есть', wouldWait: n => 'попадёт в очередь, номер ' + n, byHand: 'Запись сделана в таблице, отмените её там.',
     people: 'Мои люди', peopleHint: 'Добавьте родных или друзей, которых хотите записывать.', newPerson: 'Добавить имя', add: 'Добавить', remove: 'Убрать', rename: 'Сохранить',
     invite: 'Скопировать приглашение', copied: 'Ссылка скопирована', inviteHint: 'По этой ссылке можно войти без кода. Отправляйте её только своим.',
-    errors: { too_many_changes: 'Слишком много изменений для этой тренировки. Напишите организатору.', auth: 'Войдите ещё раз.', bad_code: 'Код или приглашение не подходит.', bad_name: 'В имени могут быть только буквы, пробелы, точка и дефис.', too_many_tries: 'Слишком много попыток. Попробуйте через час.',
+    errors: { not_admin: 'Это может делать только админ.', no_sample: 'В таблице нет подходящей колонки-образца.', bad_date: n => 'Проверьте дату и время' + (n ? ': ' + n : '') + '.', date_exists: n => 'Такая дата уже есть: ' + n + '.', too_many_changes: 'Слишком много изменений для этой тренировки. Напишите организатору.', auth: 'Войдите ещё раз.', bad_code: 'Код или приглашение не подходит.', bad_name: 'В имени могут быть только буквы, пробелы, точка и дефис.', too_many_tries: 'Слишком много попыток. Попробуйте через час.',
       name_taken: n => 'Имя «' + n + '» уже есть в списке. Уточните его, например добавьте первую букву фамилии.', too_many: 'На один аккаунт можно записать до 6 человек.', busy: 'Таблицу меняли в этот же момент. Попробуйте ещё раз.',
       full: 'В таблице закончились строки.', closed: 'На эту тренировку уже нельзя записаться или изменить запись.', signup_off: 'Запись через страницу выключена.', not_yours: 'Это имя можно отменить только в таблице.', error: 'Что-то пошло не так. Попробуйте ещё раз.' }, heading: 'Воскресные тренировки', loading: 'Загружаю…',
     myName: 'Моё имя', check: 'Проверить',
@@ -142,6 +180,10 @@ const TEXT = {
   },
   en: {
     locale: 'en-GB',
+    whoGoes: 'Who is signed up',
+    profile: 'Profile', back: 'Back to trainings', addPeople: 'Add my people',
+    queue: 'Waiting list', newMonth: 'New month', month: 'Month', monthExists: 'This month already exists, new dates will be added to it.', date: 'Date', from: 'Start', to: 'End',
+    addDate: 'Add a date', createMonth: 'Create month', addDates: 'Add dates',
     saving: 'Saving…', done: 'Saved', retry: 'Try again',
     signInHint: 'Sign in with Google to sign up for a training.', signIn: 'Sign in with Google', signOut: 'Sign out',
     signInFailed: 'Could not sign in. If you opened this page inside a chat app, open it in Safari or Chrome.',
@@ -150,7 +192,7 @@ const TEXT = {
     pMain: 'on the main list', pWait: n => 'number ' + n + ' on the waiting list', wouldMain: 'gets a place', wouldWait: n => 'joins the waiting list as number ' + n, byHand: 'Added directly in the sheet, cancel it there.',
     people: 'My people', peopleHint: 'Add family or friends you want to sign up.', newPerson: 'Add a name', add: 'Add', remove: 'Remove', rename: 'Save',
     invite: 'Copy invitation link', copied: 'Link copied', inviteHint: 'Anyone with this link can join without the code. Share it only with your group.',
-    errors: { too_many_changes: 'Too many changes for this training. Message the organiser.', auth: 'Please sign in again.', bad_code: 'The code or invitation is not valid.', bad_name: 'A name can contain only letters, spaces, full stops and hyphens.', too_many_tries: 'Too many attempts. Try again in an hour.',
+    errors: { not_admin: 'Only the admin can do this.', no_sample: 'The sheet has no suitable column to copy.', bad_date: n => 'Check the date and time' + (n ? ': ' + n : '') + '.', date_exists: n => 'This date already exists: ' + n + '.', too_many_changes: 'Too many changes for this training. Message the organiser.', auth: 'Please sign in again.', bad_code: 'The code or invitation is not valid.', bad_name: 'A name can contain only letters, spaces, full stops and hyphens.', too_many_tries: 'Too many attempts. Try again in an hour.',
       name_taken: n => 'The name “' + n + '” is already on the list. Make it more specific, for example add a surname initial.', too_many: 'One account can sign up at most 6 people.', busy: 'The sheet was changed at the same moment. Try again.',
       full: 'The sheet has run out of rows.', closed: 'You can no longer sign up for this training or change a sign-up.', signup_off: 'Sign-up through this page is turned off.', not_yours: 'This name can only be cancelled in the sheet.', error: 'Something went wrong. Try again.' }, heading: 'Sunday trainings', loading: 'Loading…',
     myName: 'My name', check: 'Check',
@@ -207,6 +249,7 @@ function card(t) {
   const s = el('div', 'slots'); s.setAttribute('aria-hidden', 'true');
   for (let i = 0; i < t.capacity; i++) s.append(el('i', i < t.taken ? 'on' : ''));
   c.append(s);
+  if (t.names && t.names.length) nameList(c, t);
   t.notes.forEach(n => c.append(el('p', 'note', n)));
   if (member()) people(c, t);
   else if (input.value.trim() && API_URL) c.append(el('p', 'me', !t.me ? L.notListed : t.me.list === 'main' ? L.inMain : L.inWait(t.me.place)));
@@ -250,6 +293,13 @@ function field(id, text, max) {
   d.append(l, i); i.style.width = '100%';
   return d;
 }
+// Имя с кружком из инициалов
+function person(name) {
+  const s = el('span', 'person'), words = name.split(/[\s-]+/).filter(Boolean);
+  const a = el('span', 'ava', words.slice(0, 2).map(w => Array.from(w)[0]).join('').toUpperCase());
+  a.setAttribute('aria-hidden', 'true'); s.append(a, name);
+  return s;
+}
 function showProblem(at, box) {
   if (!problem || problem.at !== at) return;
   const p = el('p', 'err', problem.text()); p.setAttribute('role', 'alert'); box.append(p);
@@ -276,6 +326,83 @@ async function act(at, action, extra) {
   busy = ''; render();
   if (ok && action !== 'me') document.getElementById('status').textContent = L.done;
   return ok;
+}
+
+// Кто записан; имена сервер отдаёт только вошедшим участникам
+const opened = new Set(); // раскрытые списки; карточки создаются заново, а список должен остаться открытым
+function nameList(card, t) {
+  const c = el('details'), sum = el('summary', '', L.whoGoes); sum.id = 'who-' + t.key;
+  c.open = opened.has(t.key); c.ontoggle = () => { if (c.open) opened.add(t.key); else opened.delete(t.key); };
+  c.append(sum); card.append(c);
+  const own = new Set((t.mine || []).map(p => p.name));
+  const part = (names, start) => {
+    const ol = el('ol', 'names');
+    names.forEach((n, i) => { const li = el('li', own.has(n) ? 'mine' : ''); li.append(el('span', '', start + i), n); ol.append(li); });
+    c.append(ol);
+  };
+  part(t.names.slice(0, t.capacity), 1);
+  if (t.names.length > t.capacity) { c.append(el('h4', '', L.queue)); part(t.names.slice(t.capacity), 1); }
+}
+
+/* ---------- Новый месяц, только админ ---------- */
+
+let saved = false;
+let plan = null; // { month: '2027-01', rows: [{ date, from, to }] }
+const iso = d => d.toISOString().slice(0, 10);
+const planned = month => (Array.isArray(state) ? state : []).map(t => t.key.split('.').reverse().join('-')).filter(d => d.startsWith(month));
+function sundays(month) {
+  const out = [], have = planned(month), d = new Date(month + '-01T12:00:00Z');
+  for (; iso(d).startsWith(month); d.setUTCDate(d.getUTCDate() + 1)) {
+    if (d.getUTCDay() === 0 && +d > Date.now() && !have.includes(iso(d))) out.push({ date: iso(d), from: '15:30', to: '16:45' });
+  }
+  return out;
+}
+function monthChoices() {
+  const d = new Date(); d.setUTCDate(1); d.setUTCHours(12);
+  return Array.from({ length: 6 }, (_, i) => { const m = new Date(d); m.setUTCMonth(m.getUTCMonth() + i); return iso(m).slice(0, 7); });
+}
+
+function adminCard() {
+  const c = el('section', 'card'), months = monthChoices();
+  if (!plan) {
+    const month = months.find(m => !planned(m).length && sundays(m).length) || months[0];
+    plan = { month, rows: sundays(month) };
+  }
+  const exists = planned(plan.month).length > 0;
+  const title = el('h2', '', L.newMonth); title.style.marginTop = '18px'; c.append(backButton(), title);
+  const f = el('div', 'field'), l = el('label', '', L.month), s = el('select'); l.htmlFor = s.id = 'planMonth';
+  months.forEach(m => {
+    const o = el('option', '', fmt(Date.parse(m + '-15T12:00:00Z'), { month: 'long', year: 'numeric' })); o.value = m; o.selected = m === plan.month; s.append(o);
+  });
+  s.disabled = !!busy;
+  s.onchange = () => { plan = { month: s.value, rows: sundays(s.value) }; render(); };
+  f.append(l, s); c.append(f);
+  if (exists) c.append(el('small', '', L.monthExists));
+  const ul = el('ul', 'dates');
+  plan.rows.forEach((row, i) => {
+    const li = el('li');
+    const input = (type, key, name) => {
+      const n = el('input'); n.type = type; n.id = 'plan-' + key + i; n.value = row[key]; n.required = true; n.disabled = !!busy;
+      n.setAttribute('aria-label', name + ' ' + (i + 1)); n.onchange = () => { row[key] = n.value; };
+      if (type === 'date') { n.min = plan.month + '-01'; n.max = iso(new Date(Date.UTC(+plan.month.slice(0, 4), +plan.month.slice(5), 0))); }
+      return n;
+    };
+    const x = button('✕', () => { plan.rows.splice(i, 1); render(); }); x.setAttribute('aria-label', L.remove + ': ' + (row.date || i + 1));
+    li.append(input('date', 'date', L.date), x, input('time', 'from', L.from), el('span', '', '–'), input('time', 'to', L.to)); ul.append(li);
+  });
+  c.append(ul);
+  const add = button(L.addDate, () => {
+    const last = plan.rows[plan.rows.length - 1];
+    plan.rows.push({ date: '', from: last ? last.from : '15:30', to: last ? last.to : '16:45' }); render();
+  });
+  add.disabled = !!busy || plan.rows.length >= 15;
+  const go = button(busy === 'admin' ? L.saving : exists ? L.addDates : L.createMonth, async () => {
+    if (await act('admin', 'dates', { month: plan.month, dates: plan.rows })) { plan = null; closeScreen(); }
+  }, 'p');
+  go.disabled = !!busy || !plan.rows.length;
+  const r = el('div', 'row'); r.append(add); c.append(r); go.style.marginTop = '12px'; c.append(go);
+  showProblem('admin', c);
+  return c;
 }
 
 // Свои люди внутри карточки тренировки: кто записан, кого можно записать
@@ -315,17 +442,32 @@ function people(c, t) {
       s.append(mark); marks.push([n, mark]); l.append(i, s); li.append(l); ul.append(li);
     });
     update(); c.append(ul, go);
+    if (!session.profile.people.length) { const more = button(L.addPeople, () => { location.hash = 'profile'; }); more.style.cssText = 'width:100%;margin-top:8px'; c.append(more); }
   } else if (mine.length) c.append(ul);
   else c.append(el('p', 'me', L.notListed));
   showProblem(t.key, c);
 }
 
+// Экраны открываются по адресам #profile и #month, поэтому работает и кнопка «Назад» телефона
+const inProfile = () => member() && location.hash === '#profile';
+const inMonth = () => !!(session && session.admin) && location.hash === '#month';
+function backButton() { const b = button('← ' + L.back, closeScreen); b.id = 'back'; return b; }
+function closeScreen() {
+  history.replaceState(null, '', location.pathname); render(); scrollTo(0, 0);
+}
+
 function account() {
   const box = document.getElementById('account'); box.replaceChildren();
   if (member()) list.after(box); else list.before(box); // пока человек не вошёл, вход стоит первым
-  document.getElementById('form').hidden = signedIn || webSignup;
+  list.hidden = inProfile() || inMonth();
+  document.getElementById('profile').hidden = !member() || inProfile();
+  const plus = document.getElementById('month'); plus.hidden = !(session && session.admin) || inMonth();
+  plus.setAttribute('aria-label', L.newMonth); plus.title = L.newMonth;
+  document.getElementById('form').hidden = signedIn || webSignup || !state; // до ответа неизвестно, нужен ли вход
   if (authFailed) { box.append(el('p', 'card err', L.signInFailed)); return; }
   if (!FIREBASE || !API_URL || !auth || (!signedIn && state && !webSignup)) return;
+  if (inMonth()) { box.append(adminCard()); return; }
+  if (member() && !inProfile()) return;
   const c = el('section', 'card'); box.append(c);
   if (!signedIn) {
     c.append(el('p', 'sub', L.signInHint), el('br'), button(L.signIn, signIn, 'p'));
@@ -333,8 +475,10 @@ function account() {
     if (busy || !problem) c.append(el('p', 'sub', L.loading));
     else { const r = el('div', 'row'); r.append(button(L.retry, load)); showProblem('account', c); c.append(r, button(L.signOut, () => auth.signOut())); return; }
   } else if (!member()) {
+    if (draft.joinName == null) draft.joinName = (auth.currentUser().displayName || '').slice(0, 40); // имя из Google, можно исправить
     const f = el('form'); f.append(el('h3', '', L.joinTitle), field('joinName', L.joinName, 40));
-    if (ref) f.append(el('small', '', L.invited)); else f.append(field('joinCode', L.code, 40));
+    if (session.needCode === false) { /* доступ открыт, код не нужен */ }
+    else if (ref) f.append(el('small', '', L.invited)); else f.append(field('joinCode', L.code, 40));
     const b = el('button', 'p', busy ? L.saving : L.join); b.disabled = !!busy; b.style.marginTop = '16px'; f.append(b);
     f.onsubmit = async e => {
       e.preventDefault();
@@ -343,17 +487,24 @@ function account() {
     };
     c.append(f);
   } else {
-    const p = session.profile, save = (name, list) => act('account', 'profile', { name, people: list });
+    const p = session.profile, save = async (name, list) => {
+      const ok = await act('account', 'profile', { name, people: list });
+      if (ok) Object.keys(picked).forEach(k => delete picked[k]); // отметки были по старым именам
+      return ok;
+    };
     if (draft.myName == null) draft.myName = p.name;
-    c.append(el('h3', '', L.people));
+    const title = el('h2', 'person'); title.style.marginTop = '18px'; title.append(person(p.name).firstChild, L.profile);
+    c.append(backButton(), title);
     const f1 = el('form'), d1 = field('myName', L.myName, 40), row1 = el('div', 'f'); row1.append(d1.querySelector('input'));
     const b1 = el('button', '', L.rename); b1.disabled = !!busy; row1.append(b1); d1.append(row1); f1.append(d1);
-    f1.onsubmit = e => { e.preventDefault(); save(draft.myName, p.people); };
+    f1.onsubmit = async e => { e.preventDefault(); if (await save(draft.myName, p.people)) { draft.myName = session.profile.name; saved = true; render(); saved = false; } };
     c.append(f1);
+    if (saved) c.append(el('p', 'sub', L.done + ' ✓'));
+    const h = el('h3', '', L.people); h.style.marginTop = '26px'; c.append(h);
     const ul = el('ul', 'who');
     p.people.forEach(n => {
       const li = el('li'), b = button(L.remove, () => save(p.name, p.people.filter(x => x !== n)));
-      b.setAttribute('aria-label', L.remove + ': ' + n); li.append(el('span', '', n), b); ul.append(li);
+      b.setAttribute('aria-label', L.remove + ': ' + n); li.append(person(n), b); ul.append(li);
     });
     c.append(ul);
     if (p.people.length + 1 < p.max) {
@@ -366,10 +517,10 @@ function account() {
     const copy = button(L.invite, async () => {
       try { await navigator.clipboard.writeText(link); copy.textContent = L.copied; } catch (e) { prompt(L.invite, link); }
     });
-    const r = el('div', 'row'); r.append(copy); c.append(r, el('small', '', L.inviteHint));
+    if (session.needCode !== false) { const r = el('div', 'row'); r.append(copy); c.append(r, el('small', '', L.inviteHint)); }
   }
   showProblem('account', c);
-  if (signedIn) { const r = el('div', 'row'); r.append(button(L.signOut, () => auth.signOut())); c.append(r); }
+  if (signedIn) { const r = el('div', 'row'); r.append(button(L.signOut, () => { history.replaceState(null, '', location.pathname); auth.signOut(); })); c.append(r); }
 }
 
 async function signIn() {
@@ -386,7 +537,7 @@ async function startAuth() {
   const a = fb.getAuth(app.initializeApp(FIREBASE));
   auth = { signIn: () => fb.signInWithPopup(a, new fb.GoogleAuthProvider()), signOut: () => fb.signOut(a), currentUser: () => a.currentUser };
   fb.onAuthStateChanged(a, user => {
-    signedIn = !!user; session = null; problem = null;
+    signedIn = !!user; session = null; problem = null; plan = null; state = null;
     Object.keys(picked).forEach(k => delete picked[k]); Object.keys(draft).forEach(k => delete draft[k]);
     render(); load();
   });
@@ -439,6 +590,9 @@ async function load() {
   } catch (e) { state = 'error'; }
   render();
 }
+document.getElementById('month').onclick = () => { location.hash = 'month'; };
+document.getElementById('profile').onclick = () => { location.hash = 'profile'; };
+addEventListener('hashchange', () => { problem = null; render(); scrollTo(0, 0); const b = document.getElementById('back'); if (b) b.focus({ preventScroll: true }); });
 document.getElementById('lang').addEventListener('click', e => {
   const b = e.target.closest('[data-lang]');
   if (!b) return;

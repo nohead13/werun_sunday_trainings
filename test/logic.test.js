@@ -81,7 +81,7 @@ ctx.console={error(){},log(){}};logFail=true;X(7);mails=[];ctx.tick();A.equal(ma
 // cancelled and restored: no false "erased" events
 let c1=grid[4][2];n0=logRows().length;grid[4][2]='TRENNI EI TOIMU';ctx.tick();grid[4][2]=c1;ctx.tick();A.equal(logRows().length,n0+2);A.equal(logRows()[0],K+'тренировка снова в силе||11/16');
 // waiting list in the count; names never reach the public API; snapshot removed after the training
-make(19);reset();ctx.tick();A.equal(logRows()[0],K+'начало наблюдения||16/16 +3');A(!ctx.doGet({}).includes('P1"'));
+make(19);reset();ctx.tick();A.equal(logRows()[0],K+'начало наблюдения||16/16 +3');A(!ctx.doGet({}).includes('P1"'));A(!ctx.doGet({}).includes('names'));
 now=Date.UTC(2026,11,28);ctx.tick();A(!Object.keys(props).some(k=>k.startsWith('LIST_')));now=Date.UTC(2026,11,22,10);
 // the log must never be written to the shared sheet
 make(3);reset();props.LOG_SPREADSHEET_ID='test';let g=JSON.stringify(grid);ctx.tick();A.equal(JSON.stringify(grid),g);
@@ -95,6 +95,10 @@ A.equal(at(11),'');A(!mails.join().includes('открыта запись'));
 make(3);reset();grid[4][3]='Смотрите https://docs.google.com/spreadsheets/d/SECRET/edit#gid=0 и форму одежды';
 o=ctx.doGet({});A(!o.includes('SECRET'));A(o.includes('форму одежды'));
 grid[4][3]='я'.repeat(6000);ctx.tick();A(props.STATE.length<500);A(props['LIST_27.12.2026'].length<3000);
+// a sign-up list for another event is not an announcement: names stay private, only its header is shown
+make(3);reset();grid[3][3]='COLOR PARTY L31.01.26 17:30';for(let i=1;i<=3;i++)grid[3+i][3]='Eesnimi Perenimi '+i;
+o=ctx.doGet({});A(!o.includes('Perenimi'));A(o.includes('COLOR PARTY'));
+grid[3][3]='';grid[7][3]='Eesnimi Perenimi 4';A(!ctx.doGet({}).includes('Perenimi'));
 // ---- web sign-up
 ctx.console=console;
 const D1='27.12.2026',on=()=>{reset();db={};cache={};Object.assign(props,{GROUP_CODE:'test_code',FEATURE_WEB_SIGNUP:'true'})};
@@ -103,13 +107,15 @@ const isStruck=i=>struck.has((3+i)+',2');
 // access: Google only, code or invitation, name required
 make(14);on();
 err(post('bad:1','me'),'auth');err(post('mail:1','me'),'auth');err(post('off:1','me'),'auth');err(post('','me'),'auth');
-A.equal(post('g:1','me').member,false);err(post('g:1','signup',{key:D1,names:['Anna']}),'not_member');
+A.equal(post('g:1','me').member,false);A(!JSON.stringify(post('g:1','me')).includes('P1"'));A.equal(post('g:1','me').admin,false);err(post('g:1','signup',{key:D1,names:['Anna']}),'not_member');
 err(post('g:1','join',{name:'Anna',code:'nope'}),'bad_code');err(post('g:1','join',{name:' ',code:'test_code'}),'bad_name');
 let a1=post('g:1','join',{name:' Anna  Tamm ',code:' TEST_code '});A.equal(a1.member,true);A.equal(a1.profile.name,'Anna Tamm');
 let b1=post('g:2','join',{name:'Boris',ref:a1.profile.ref});A.equal(b1.member,true);A.equal(JSON.parse(db['users/2'].fields.json.stringValue).invitedBy,'1');
 err(post('g:3','join',{name:'Eve',ref:'f'.repeat(32)}),'bad_code');err(post('g:3','join',{name:'Eve',ref:'../users/1'}),'bad_code');
 for(let i=0;i<8;i++)post('g:3','join',{name:'Eve',code:'x'});err(post('g:3','join',{name:'Eve',code:'test_code'}),'too_many_tries');
-delete props.GROUP_CODE;err(post('g:4','join',{name:'Eve',code:''}),'bad_code');props.GROUP_CODE='test_code';
+A.equal(post('g:4','me').needCode,true);err(post('g:4','join',{name:'Eve'}),'bad_code');
+// no group code set -> any Google account may join, a name is still required
+delete props.GROUP_CODE;A.equal(post('g:4','me').needCode,false);err(post('g:4','join',{name:''}),'bad_name');A.equal(post('g:4','join',{name:'Eve'}).member,true);props.GROUP_CODE='test_code';
 // names cannot be formulas or cancel a training
 for(const n of ['=EVIL()','TRENNI EI TOIMU','A','x'.repeat(41),'12'])err(post('g:1','profile',{name:'Anna Tamm',people:[n]}),'bad_name');
 err(post('g:1','profile',{name:'Anna Tamm',people:['anna tamm']}),'name_taken');
@@ -119,6 +125,7 @@ A.deepEqual(post('g:1','profile',{name:'Anna Tamm',people:['Peeter','Õie-Liis']
 let r1=post('g:1','signup',{key:D1,names:['Anna Tamm','Peeter','Õie-Liis']}).trainings[0];
 A.deepEqual([at(15),at(16),at(17)],['Anna Tamm','Peeter','Õie-Liis']);
 A.deepEqual(r1.mine.map(p=>p.name+p.list+p.place+p.own),['Anna Tammmain15true','Peetermain16true','Õie-Liiswait1true']);
+A.deepEqual(r1.names.slice(13),['P14','Anna Tamm','Peeter','Õie-Liis']);err(post('g:1','dates',{month:'2027-01',dates:[]}),'not_admin');
 err(post('g:1','signup',{key:D1,names:['Peeter']}),'name_taken');err(post('g:1','signup',{key:D1,names:['P1']}),'error');
 A.deepEqual(post('g:2','me').trainings[0].mine,[]);
 // cancel one: only that name is struck, the waiting one moves up; others' names are protected

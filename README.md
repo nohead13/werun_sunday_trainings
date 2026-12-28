@@ -23,10 +23,13 @@ The tests check the logic against a simulated sheet. The script has not been run
 ## Structure
 
 ```
-index.html                   the page, a single file with no build step; for GitHub Pages
+public/index.html            the page, a single file with no build step
+firebase.json                Firebase Hosting: publishes only the public folder
+firestore.rules              closes the database to everyone except the script
 apps-script/Code.gs          sheet reading, API, emails, automatic sign-up
 apps-script/appsscript.json  Apps Script project settings
 test/page.test.js            checks that the page texts are complete in all languages
+test/month.test.js           tests for creating months and adding dates
 test/logic.test.js           logic tests, Node.js with no dependencies
 ```
 
@@ -52,7 +55,7 @@ This is the most important part, and it must not be broken.
 6. The main list is the first 16 names that are not struck through, from top to bottom. The rest are the waiting list. When a name is struck through, everyone below moves up one place; nobody moves any cells.
 7. Someone who cancelled can sign up again further down. The new entry is the one that counts.
 8. `TRENNI EI TOIMU` in the column or header means the training is cancelled.
-9. Announcements (clothing, food) are written in a column without a date, to the right of the list. The script takes text there that is longer than 10 characters and not struck through, and shows it for every date on the tab: the sheet does not say which date it belongs to.
+9. Announcements (clothing, food) are written in a column without a date, to the right of the list. The script takes text there that is longer than 10 characters and not struck through. Such columns are sometimes sign-up lists for other events, and names must not become public: if the column has a header, only the header is used; without a header, a column with more than 3 filled cells is skipped. Announcements are shown for every date on the tab: the sheet does not say which date it belongs to.
 10. The time zone is `Europe/Tallinn`.
 
 ## API
@@ -83,15 +86,18 @@ This is the most important part, and it must not be broken.
 - On error the response is `{"ok": false}`.
 - This public API does not return participants' names. It must stay that way: the page is open to everyone.
 
-`POST <address>/exec` is for signed-in users. The body is JSON: `token` (Firebase ID token), `action` and its fields. Actions: `me`, `join` (`name`, `code` or `ref`), `profile` (`name`, `people`), `signup` (`key`, `names`), `cancel` (`key`, `name`). The response has the user's profile and the trainings; `mine` lists only that user's own people. Errors: `{"ok": false, "error": "<code>", "name": "..."}`.
+`POST <address>/exec` is for signed-in users. The body is JSON: `token` (Firebase ID token), `action` and its fields. Actions: `me`, `join` (`name`, `code` or `ref`), `profile` (`name`, `people`), `signup` (`key`, `names`), `cancel` (`key`, `name`), and for the admin `dates` (`month`, `dates`). The response has the user's profile and the trainings; `mine` lists that user's own people, `names` everyone signed up, in order (members only). Errors: `{"ok": false, "error": "<code>", "name": "..."}`.
 
 ## Sign-up through the page
 
-- Viewing needs no login. Signing up needs a Google login, a name, and either the group code or another member's invitation link (`#ref=...`).
+- Viewing needs no login. Signing up needs a Google login, a name (suggested from the Google account, editable), and, if `GROUP_CODE` is set, either that code or another member's invitation link (`#ref=...`). Without `GROUP_CODE` anyone with a Google account can sign up.
 - One account can sign up to 6 people, including its owner. Each gets a separate row and place.
+- The Profile button opens the page where members change their name and manage their people.
 - Cancelling strikes through one name. Only names signed up through the page by the same account can be cancelled there; the rest are cancelled in the sheet.
 - One account can use at most 12 rows per training, including cancelled ones, so that nobody fills up the sheet.
 - A name that is already active on that date is refused, so that two people are not confused.
+- Members can expand a training to see the names of everyone signed up. People who are not signed in see only the numbers.
+- The admin has a "+" button that opens the "New month" screen: it suggests all Sundays 15:30–16:45, and dates and times can be changed, removed or added. A new month becomes the first tab, formatted like the latest one; for an existing month the dates are added after its last one. Times of existing trainings are changed in the sheet.
 - The page never writes to the sheet or the database itself: the script checks the login and does it. All of this is off until `FEATURE_WEB_SIGNUP` is `true`.
 
 Get the organiser's consent before turning it on.
@@ -104,8 +110,9 @@ Project Settings → Script Properties:
 |---|---|
 | `SPREADSHEET_ID` | sheet ID, required; the part of its address between `/d/` and `/edit` |
 | `FEATURE_WEB_SIGNUP` | `true` turns on sign-up through the page, anything else turns it off |
-| `GROUP_CODE` | group code for joining; if empty, only invitations work |
+| `GROUP_CODE` | optional group code for joining; if empty, anyone with a Google account can join |
 | `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY` | from the Firebase project settings |
+| `ADMIN_EMAILS` | extra admin Google accounts for the page, comma-separated, optional; the script owner's account is always an admin |
 | `ADMIN_NAME` | the name the admin signs up with; automatic sign-up does not work without it |
 | `ADMIN_ALIASES` | other spellings of the name, comma-separated, optional |
 | `FEATURE_AUTO_REGISTER` | `true` turns automatic sign-up on, anything else turns it off |
@@ -142,9 +149,10 @@ You need VS Code and Node.js.
 ```
 node test/logic.test.js
 node test/page.test.js
+node test/month.test.js
 ```
 
-`index.html` opens directly in a browser. While `API_URL` is empty, the page shows a demo.
+`public/index.html` opens directly in a browser. While `API_URL` is empty, the page shows a demo.
 
 ### Script
 
@@ -174,8 +182,8 @@ After changes: `clasp push`, then Manage deployments → Edit → New version. T
 
 The free Spark plan is enough. Use the same Google account that owns the script.
 
-1. Create a project at console.firebase.google.com and add a Web app. Copy its config into `FIREBASE` in `index.html`; these values are not secret.
-2. Authentication → Sign-in method → turn on Google. Settings → Authorized domains → add the GitHub Pages domain.
+1. Create a project at console.firebase.google.com and add a Web app. Copy its config into `FIREBASE` in `public/index.html`; these values are not secret.
+2. Authentication → Sign-in method → turn on Google. The Hosting domain is authorised automatically.
 3. Create a Firestore database, Standard edition, in an EU region, in production mode. Keep the rules closed (`allow read, write: if false;`): only the script uses the database.
 4. Add `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY` and `GROUP_CODE` to Script Properties.
 
@@ -183,10 +191,16 @@ To block someone, disable their account in Authentication → Users, and delete 
 
 ### Page
 
-The texts are in the `TEXT` object in `index.html`. The page picks Estonian, Russian or English from the browser settings, falls back to English, and remembers a manual choice. Training titles and announcements are shown as written in the sheet.
+The texts are in the `TEXT` object in `public/index.html`. The page picks Estonian, Russian or English from the browser settings, falls back to English, and remembers a manual choice. Training titles and announcements are shown as written in the sheet.
 
-1. Put the `/exec` address in `API_URL` in `index.html`.
-2. Publish `index.html` on GitHub Pages.
+1. Put the `/exec` address in `API_URL` in `public/index.html`.
+2. Publish to Firebase Hosting, `https://werun-prants-team.web.app`:
+
+   ```
+   npx firebase-tools login
+   npx firebase-tools deploy --only hosting,firestore:rules
+   ```
+
 3. Send participants a link in the form `https://PAGE-ADDRESS/#s=SHEET_ID`. The page remembers the ID on the device and shows the sign-up button. Without it, dates and places are visible, but the link to the sheet is not. The part after `#` is not sent to the server.
 
 ## Security

@@ -72,7 +72,7 @@ var MAX_ROWS = 12;  // строк на аккаунт за тренировку:
 function doPost(e) {
   var out;
   try {
-    var req = JSON.parse(e.postData.contents), uid = verify_(req.token);
+    var req = JSON.parse(e.postData.contents), who = verify_(req.token), uid = who.uid;
     var user = dbGet_('users/' + uid);
     if (req.action === 'join') user = join_(uid, user, req);
     else if (req.action !== 'me') {
@@ -80,9 +80,13 @@ function doPost(e) {
       if (req.action === 'profile') user = saveProfile_(uid, user, req);
       else if (req.action === 'signup') signup_(uid, user, req);
       else if (req.action === 'cancel') cancel_(uid, req);
-      else fail_('error');
+      else if (req.action === 'dates') {
+        if (!isAdmin_(who)) fail_('not_admin');
+        addDates_(req);
+      } else fail_('error');
     }
     out = memberView_(uid, user);
+    out.admin = !!user && isAdmin_(who);
   } catch (err) {
     if (!err.code) console.error(err);
     out = { ok: false, error: err.code || 'error', name: err.who || '' };
@@ -109,7 +113,14 @@ function verify_(token) {
   var u = (JSON.parse(res.getContentText()).users || [])[0];
   var google = u && (u.providerUserInfo || []).some(function (p) { return p.providerId === 'google.com'; });
   if (!google || u.disabled) fail_('auth');
-  return u.localId;
+  return { uid: u.localId, email: u.emailVerified ? String(u.email || '').toLowerCase() : '' };
+}
+
+// Админ: аккаунт, в котором работает скрипт, и адреса из ADMIN_EMAILS через запятую.
+function isAdmin_(who) {
+  var list = (prop_('ADMIN_EMAILS') + ',' + Session.getEffectiveUser().getEmail()).toLowerCase().split(',')
+    .map(function (s) { return s.trim(); });
+  return !!who.email && list.indexOf(who.email) >= 0;
 }
 
 // Имя попадает в таблицу, поэтому только буквы, пробел, точка, дефис и апостроф.
@@ -125,11 +136,12 @@ function join_(uid, user, req) {
   if (tries >= 10) fail_('too_many_tries');
   var code = prop_('GROUP_CODE'), by = '';
   if (req.ref && /^[a-f0-9]{32}$/.test(req.ref)) by = (dbGet_('refs/' + req.ref) || {}).uid || '';
-  if (!by && !(code && norm_(req.code || '') === norm_(code))) {
+  // GROUP_CODE не задан = войти может любой с аккаунтом Google
+  if (code && !by && norm_(req.code || '') !== norm_(code)) {
     cache.put('join_' + uid, String(tries + 1), 3600);
     fail_('bad_code');
   }
-  user = { name: name, people: [], ref: Utilities.getUuid().replace(/-/g, ''), invitedBy: by || 'code', joined: Date.now() };
+  user = { name: name, people: [], ref: Utilities.getUuid().replace(/-/g, ''), invitedBy: by || (code ? 'code' : 'open'), joined: Date.now() };
   dbSet_('refs/' + user.ref, { uid: uid });
   dbSet_('users/' + uid, user);
   return user;
@@ -208,9 +220,10 @@ function cancel_(uid, req) {
   });
 }
 
-// Участник видит только своих: тех, кто в его профиле, и тех, кого он записал.
+// mine - свои: те, кто в профиле участника, и те, кого он записал.
+// names - все действующие записи по порядку; их видят только вошедшие участники.
 function memberView_(uid, user) {
-  var out = { ok: true, signup: signupOn_(), member: !!user };
+  var out = { ok: true, signup: signupOn_(), member: !!user, needCode: !!prop_('GROUP_CODE') };
   if (user) out.profile = { name: user.name, people: user.people, ref: user.ref, max: MAX_PEOPLE };
   var owners = user ? dbGet_('signups/current') || {} : {};
   out.trainings = loadCached_().map(function (t) {
@@ -220,9 +233,84 @@ function memberView_(uid, user) {
       return { name: n, own: own[norm_(n)] === uid, list: i < t.capacity ? 'main' : 'wait',
         place: i < t.capacity ? i + 1 : i + 1 - t.capacity };
     }).filter(function (p) { return p.own || mine.indexOf(norm_(p.name)) >= 0; });
+    if (user) v.names = active_(t);
     return v;
   });
   return out;
+}
+
+/* ---------- Новые даты, только админ ---------- */
+
+var MONTHS = ['Jan', 'Veebr', 'Märts', 'Aprill', 'Mai', 'Juuni', 'Juuli', 'Aug', 'Sept', 'Okt', 'Nov', 'Dets'];
+var MAX_DATES = 15;
+
+// req.month: '2027-01', req.dates: [{date: '2027-01-03', from: '15:30', to: '16:45'}]
+function checkDates_(req) {
+  var list = Array.isArray(req.dates) ? req.dates : [], seen = {};
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(req.month) || !list.length || list.length > MAX_DATES) fail_('bad_date');
+  return list.map(function (d) {
+    var m = /^(\d{4}-\d{2})-(\d{2})$/.exec(d.date), hm = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (!m || m[1] !== req.month || !hm.test(d.from) || !hm.test(d.to) || d.from >= d.to) fail_('bad_date', String(d.date).slice(0, 10));
+    var y = Number(m[1].slice(0, 4)), mon = Number(m[1].slice(5)), day = new Date(Date.UTC(y, mon - 1, Number(m[2])));
+    var key = m[2] + '.' + pad_(mon) + '.' + y;
+    if (day.getUTCMonth() !== mon - 1 || time_(key, d.from) <= Date.now()) fail_('bad_date', key);
+    if (seen[key]) fail_('date_exists', key);
+    seen[key] = true;
+    return { key: key, head: ' ' + 'PETKNRL'.charAt(day.getUTCDay()) + ' ' + key + ' ' + d.from + '-' + d.to };
+  }).sort(function (a, b) { return a.key < b.key ? -1 : 1; });
+}
+
+// Нет листа месяца - создаёт его первым по образцу последнего. Есть - добавляет колонки после последней даты.
+function addDates_(req) {
+  if (!signupOn_()) fail_('signup_off');
+  var dates = checkDates_(req), n = dates.length;
+  var title = MONTHS[Number(req.month.slice(5)) - 1] + ' ' + req.month.slice(2, 4);
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) fail_('busy');
+  try {
+    var book = SpreadsheetApp.openById(spreadsheetId_()), sheets = book.getSheets();
+    var sheet = sheets.filter(function (s) { return norm_(s.getName()) === norm_(title); })[0], all = [], sample = null;
+    sheets.slice(0, SHEETS_TO_SCAN).concat(sheet || []).forEach(function (s) {
+      var list = parsed_(s);
+      all = all.concat(list);
+      // образец: обычная (не отменённая) колонка; для существующего месяца - с его же листа
+      if (!sample || s === sheet) list.forEach(function (t) { if (!t.cancelled && (!sample || sample.sheet !== s)) sample = { sheet: s, t: t }; });
+    });
+    dates.forEach(function (d) {
+      if (all.some(function (t) { return t.key === d.key; })) fail_('date_exists', d.key);
+    });
+    if (!sample || (sheet && sample.sheet !== sheet)) fail_('no_sample');
+
+    var t = sample.t, head = t.firstRow - 1, rows = t.names.length + 1, look = sample.sheet.getRange(head, t.col, rows, 1);
+    var width = sample.sheet.getColumnWidth(t.col), created = null, col;
+    try {
+      if (sheet) {
+        var last = Math.max.apply(null, parsed_(sheet).map(function (x) { return x.col; }));
+        sheet.insertColumnsAfter(last, n);
+        col = last + 1;
+      } else {
+        sheet = created = book.insertSheet(title, 0, { template: sample.sheet });
+        col = t.nr + 1;
+        if (sheet.getMaxColumns() - t.nr < n) sheet.insertColumnsAfter(sheet.getMaxColumns(), n);
+        var old = sheet.getRange(head, col, sheet.getMaxRows() - head + 1, sheet.getMaxColumns() - t.nr);
+        old.breakApart();
+        old.clear(); // это свежая копия: прошлые имена и объявления в новый месяц не переносим
+        old.clearNote();
+      }
+      var target = sheet.getRange(head, col, rows, n);
+      look.copyTo(target, { formatOnly: true });
+      target.setFontLine('none');
+      sheet.setColumnWidths(col, n, width);
+      sheet.getRange(head, col, 1, n).setValues([dates.map(function (d) { return d.head; })]);
+      SpreadsheetApp.flush();
+    } catch (err) {
+      if (created) book.deleteSheet(created); // недоделанный лист с чужими именами не оставляем
+      throw err;
+    }
+  } finally {
+    CacheService.getScriptCache().remove('trainings');
+    lock.releaseLock();
+  }
 }
 
 /* ---------- Firestore: доступ только у скрипта, правила базы закрыты для всех ---------- */
@@ -258,14 +346,16 @@ function spreadsheetId_() {
 function readTrainings_() {
   var sheets = SpreadsheetApp.openById(spreadsheetId_()).getSheets().slice(0, SHEETS_TO_SCAN);
   var now = Date.now(), all = [];
-  sheets.forEach(function (sh) {
-    var rows = Math.min(sh.getLastRow(), 80), cols = sh.getLastColumn();
-    if (!rows || !cols) return;
-    var range = sh.getRange(1, 1, rows, cols);
-    all = all.concat(parseSheet_(range.getDisplayValues(), range.getFontLines(), sh.getSheetId()));
-  });
+  sheets.forEach(function (sh) { all = all.concat(parsed_(sh)); });
   return all.filter(function (t) { return t.end > now; })
     .sort(function (a, b) { return a.start - b.start; });
+}
+
+function parsed_(sh) {
+  var rows = Math.min(sh.getLastRow(), 80), cols = sh.getLastColumn();
+  if (!rows || !cols) return [];
+  var range = sh.getRange(1, 1, rows, cols);
+  return parseSheet_(range.getDisplayValues(), range.getFontLines(), sh.getSheetId());
 }
 
 function parseSheet_(v, lines, sheetId) {
@@ -286,11 +376,15 @@ function parseSheet_(v, lines, sheetId) {
   if (last === h) return [];
   var capacity = waitFrom < 0 ? last - h : waitFrom - h - 1;
 
-  // Объявления: текст в колонках без даты, справа от номеров.
+  // Объявления: текст в колонках без даты, справа от номеров. Они видны всем, а рядом бывают
+  // и списки имён на другие события. Поэтому из колонки с заголовком берём только заголовок,
+  // а колонку без заголовка, где заполнено больше 3 ячеек, считаем списком и пропускаем.
   var notes = [];
   for (c = nr + 1; c < v[h].length; c++) {
     if (DATE_RE.test(v[h][c])) continue;
-    for (r = h; r < v.length; r++) {
+    var filled = v.slice(h + 1).filter(function (row) { return row[c].trim(); }).length;
+    var until = v[h][c].trim() ? h + 1 : filled > 3 ? h : v.length;
+    for (r = h; r < until; r++) {
       var text = v[r][c].trim();
       if (text.length > 10 && lines[r][c] !== 'line-through') notes.push(text);
     }
@@ -309,7 +403,7 @@ function parseSheet_(v, lines, sheetId) {
     if (!tm && !cancelled) continue; // дата есть, времени ещё нет
     var day = pad_(d[1]) + '.' + pad_(d[2]) + '.' + d[3];
     out.push({
-      key: day, sheetId: sheetId, col: c + 1, firstRow: h + 2, capacity: capacity,
+      key: day, sheetId: sheetId, nr: nr + 1, col: c + 1, firstRow: h + 2, capacity: capacity,
       start: time_(day, tm ? pad_(tm[1]) + ':' + tm[2] : '00:00'),
       end: time_(day, tm ? pad_(tm[3]) + ':' + tm[4] : '23:59'),
       title: tm ? head.slice(head.indexOf(tm[0]) + tm[0].length).trim() : '',
