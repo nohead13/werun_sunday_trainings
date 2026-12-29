@@ -348,7 +348,11 @@ function editor(c, t) {
 function card(t) {
   const c = el('section', 'card');
   c.append(el('h2', '', fmt(t.start, { day: 'numeric', month: 'long' })));
-  if (t.cancelled) { c.append(el('p', 'count', L.cancelled)); if (t.reason && !/^\s*trenn\S*\s+ei\s+toimu\s*$/i.test(t.reason)) c.append(el('p', 'sub', t.reason)); editor(c, t); return c; }
+  if (t.cancelled) { // текст как в таблице, под ним пояснение на языке страницы
+    c.append(el('p', 'count', t.reason || L.cancelled));
+    if (t.reason) c.append(el('p', 'sub', L.cancelled));
+    editor(c, t); return c;
+  }
   const hm = { hour: '2-digit', minute: '2-digit' };
   c.append(el('p', 'sub', fmt(t.start, { weekday: 'long' }) + ', ' + fmt(t.start, hm) + '–' + fmt(t.end, hm) + (t.title ? ' · ' + t.title : '')));
   const free = t.capacity - t.taken;
