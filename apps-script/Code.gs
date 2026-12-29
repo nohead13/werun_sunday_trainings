@@ -1,104 +1,47 @@
 /**
- * Воскресные тренировки: чтение таблицы, письма админу, автозапись админа.
+ * Воскресные тренировки. Все данные лежат в Firestore, сайт читает и пишет их сам (см. firestore.rules).
+ * Скрипт считает места, рассылает сообщения и ведёт лог для админа. С Google-таблицей два режима:
+ *   чтение (обычный)  таблицу не меняет никогда; раз в 5 минут и после записи на сайте берёт из неё то, что в ней изменилось
+ *   запись            FEATURE_SHEET_WRITE = true: таблица - копия базы, правки в ней не читаются и затираются
  *
  * Настройки: Project Settings -> Script Properties
- *   SPREADSHEET_ID         ID таблицы (обязательно; в код и репозиторий не вписывать)
- *   ADMIN_NAME             имя, под которым вы записываетесь; без него автозапись не работает
- *   ADMIN_ALIASES          другие варианты вашего имени через запятую (необязательно)
- *   FEATURE_AUTO_REGISTER  true = автозапись включена; всё остальное = выключена
+ *   ORIGINAL_SHEET_ID      ID таблицы (обязательно; в код и репозиторий не вписывать)
+ *   FEATURE_SIGNUP         true = запись на сайте; иначе сайт отправляет записываться в таблицу
+ *   FEATURE_SHEET_WRITE    true = писать в таблицу; только с согласия её владельца
+ *   FIREBASE_PROJECT_ID, FIREBASE_API_KEY   проект Firebase
+ *   ADMIN_EMAILS           админы сайта, через запятую; пусто = владелец скрипта
+ *   ADMIN_NAME, ADMIN_ALIASES, FEATURE_AUTO_REGISTER   автозапись админа (true = включена)
  *
- * Правило таблицы: отменённая запись не удаляется, а зачёркивается.
- * Зачёркнутые не считаются; основной состав - первые 16 незачёркнутых по порядку.
- *
- * doGet (публичный адрес) только читает. В общую таблицу пишут autoRegister_ (таймер)
- * и doPost (запись участников; вход через Google, доступ по коду или приглашению,
- * включается свойством FEATURE_WEB_SIGNUP). Лог изменений с именами лежит
- * в отдельной таблице на вашем Диске (LOG_SPREADSHEET_ID, создаётся сама).
+ * sync запускает сайт после каждого изменения, tick - таймер раз в 5 минут, на случай если сайт не достучался.
  */
 var TZ = 'Europe/Tallinn';
 var SHEETS_TO_SCAN = 3;       // новые месяцы стоят первыми
 var AUTO_CUTOFF_HOURS = 3;    // за столько часов до начала автозапись останавливается
 var DATE_RE = /(\d{1,2})\.(\d{1,2})\.(\d{4})/;
 var TIME_RE = /(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/;
+var APP_URL = 'https://werun-prants-team.web.app';
 
-/* ---------- Публичный API, только чтение ---------- */
+/* ---------- Запросы сайта ---------- */
 
-function doGet(e) {
-  var name = String((e && e.parameter && e.parameter.name) || '').slice(0, 80);
-  var out;
-  try {
-    var trainings = loadCached_();
-    // Когда есть вход, проверять чужие имена без него нельзя
-    if (signupOn_()) name = '';
-    out = { ok: true, signup: signupOn_(), trainings: trainings.map(function (t) { return publicView_(t, name); }) };
-  } catch (err) {
-    console.error(err);
-    out = { ok: false };
-  }
-  return ContentService.createTextOutput(JSON.stringify(out))
-    .setMimeType(ContentService.MimeType.JSON);
-}
+function doGet() { return json_({ ok: false, error: 'moved' }); } // данные теперь в Firestore
 
-function loadCached_() {
-  var cache = CacheService.getScriptCache();
-  var hit = cache.get('trainings');
-  if (hit) return JSON.parse(hit);
-  var data = readTrainings_();
-  cache.put('trainings', JSON.stringify(data), 60);
-  return data;
-}
-
-// Имена участников наружу не отдаём, только количество и место того, кто спросил.
-function publicView_(t, name) {
-  var s = stats_(t);
-  return {
-    key: t.key, start: t.start, end: t.end, title: t.title, cancelled: t.cancelled,
-    reason: t.cancelled ? hideLinks_(t.reason || '') : '',
-    capacity: t.capacity, taken: s.taken, waiting: s.waiting, notes: t.notes.map(hideLinks_).filter(String),
-    me: name ? position_(t, [name]) : null
-  };
-}
-
-// Объявления видны всем, а ссылка на таблицу может давать право её править.
-function hideLinks_(s) {
-  return s.replace(/(https?:\/\/)?(docs|drive|sheets)\.google\.com\/\S*/gi, '').split(prop_('SPREADSHEET_ID') || '\n\n\n').join('').trim();
-}
-
-/* ---------- Запись участников: вход через Google ---------- */
-
-var MAX_PEOPLE = 6; // вместе с самим участником
-var MAX_ROWS = 12;  // строк на аккаунт за тренировку: отменённые строки остаются, а место в таблице не бесконечно
-
-// Тело запроса: JSON {token, action, ...}. Ответ всегда одной формы: профиль и тренировки.
+// {token, action: 'sync'} - данные изменились; {token, action: 'calendar', id, lang} - письмо с событием
 function doPost(e) {
-  var out, edited = null;
+  var out = { ok: true };
   try {
-    var req = JSON.parse(e.postData.contents), who = verify_(req.token), uid = who.uid;
-    // Просто открыли страницу: всё нужное из базы читаем одним заходом
-    var got = req.action === 'me' ? dbGetAll_(['users/' + uid, 'signups/current', 'users/_faces']) : null;
-    var user = got ? got[0] : dbGet_('users/' + uid);
-    if (req.action === 'join') user = join_(uid, user, req);
-    else if (req.action !== 'me') {
-      if (!user) fail_('not_member');
-      if (req.action === 'profile') user = saveProfile_(who, user, req);
-      else if (req.action === 'signup') signup_(uid, user, req);
-      else if (req.action === 'cancel') cancel_(uid, req);
-      else if (req.action === 'calendar') sendInvite_(who, req);
-      else if (req.action === 'dates' || req.action === 'edit') {
-        if (!isAdmin_(who)) fail_('not_admin');
-        if (req.action === 'dates') addDates_(req); else edited = editDate_(req);
-      } else fail_('error');
-    }
-    if (user) user = saveContact_(who, user, req.lang);
-    out = memberView_(uid, user, got && got.slice(1));
-    out.admin = !!user && isAdmin_(who);
-    if (edited) out.noMail = withoutMail_(edited.key, edited.names);
+    var req = JSON.parse(e.postData.contents), who = verify_(req.token);
+    if (req.action === 'sync') sync_(false);
+    else if (req.action === 'calendar') sendInvite_(who, req);
+    else fail_('error');
   } catch (err) {
     if (!err.code) console.error(err);
     out = { ok: false, error: err.code || 'error', name: err.who || '' };
   }
-  return ContentService.createTextOutput(JSON.stringify(out))
-    .setMimeType(ContentService.MimeType.JSON);
+  return json_(out);
+}
+
+function json_(out) {
+  return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
 function fail_(code, who) {
@@ -108,7 +51,6 @@ function fail_(code, who) {
 }
 
 function prop_(k) { return PropertiesService.getScriptProperties().getProperty(k) || ''; }
-function signupOn_() { return prop_('FEATURE_WEB_SIGNUP') === 'true'; }
 
 // Подлинность токена проверяет сам Firebase; возвращает постоянный ID пользователя.
 function verify_(token) {
@@ -119,228 +61,332 @@ function verify_(token) {
   var u = (JSON.parse(res.getContentText()).users || [])[0];
   var google = u && (u.providerUserInfo || []).some(function (p) { return p.providerId === 'google.com'; });
   if (!google || u.disabled) fail_('auth');
-  var photo = /^https:\/\/lh3\.googleusercontent\.com\/[\w\/=.-]+$/.test(u.photoUrl || '') ? u.photoUrl : '';
-  return { uid: u.localId, photo: photo, email: u.emailVerified ? String(u.email || '').toLowerCase() : '' };
+  return { uid: u.localId, email: u.emailVerified ? String(u.email || '').toLowerCase() : '' };
 }
 
-// Админ: аккаунт, в котором работает скрипт, и адреса из ADMIN_EMAILS через запятую.
-function isAdmin_(who) {
-  var list = (prop_('ADMIN_EMAILS') + ',' + Session.getEffectiveUser().getEmail()).toLowerCase().split(',')
-    .map(function (s) { return s.trim(); });
-  return !!who.email && list.indexOf(who.email) >= 0;
+function admins_() {
+  return (prop_('ADMIN_EMAILS').trim() || Session.getEffectiveUser().getEmail()).toLowerCase().split(',')
+    .map(function (s) { return s.trim(); }).filter(String);
 }
 
-// Имя попадает в таблицу, поэтому только буквы, пробел, точка, дефис и апостроф.
-function cleanName_(s) {
-  var n = String(s || '').replace(/\s+/g, ' ').trim();
-  if (n.length < 2 || n.length > 40 || !/^\p{L}[\p{L}\p{M} .'’-]*$/u.test(n) || /ei\s+toimu/i.test(n)) fail_('bad_name', n.slice(0, 40));
-  return n;
+// Объявления видны всем, а ссылка на таблицу может давать право её править.
+function hideLinks_(s) {
+  return s.replace(/(https?:\/\/)?(docs|drive|sheets)\.google\.com\/\S*/gi, '').split(prop_('ORIGINAL_SHEET_ID') || '\n\n\n').join('').trim();
 }
 
-function join_(uid, user, req) {
-  if (user) return user;
-  var name = cleanName_(req.name), cache = CacheService.getScriptCache(), tries = Number(cache.get('join_' + uid) || 0);
-  if (tries >= 10) fail_('too_many_tries');
-  var code = prop_('GROUP_CODE'), by = '';
-  if (req.ref && /^[a-f0-9]{32}$/.test(req.ref)) by = (dbGet_('refs/' + req.ref) || {}).uid || '';
-  // GROUP_CODE не задан = войти может любой с аккаунтом Google
-  if (code && !by && norm_(req.code || '') !== norm_(code)) {
-    cache.put('join_' + uid, String(tries + 1), 3600);
-    fail_('bad_code');
-  }
-  user = { name: name, people: [], ref: Utilities.getUuid().replace(/-/g, ''), invitedBy: by || (code ? 'code' : 'open'), joined: Date.now() };
-  dbSet_('refs/' + user.ref, { uid: uid });
-  dbSet_('users/' + uid, user);
-  return user;
-}
+/* ---------- Из базы в таблицу ---------- */
 
-function saveProfile_(who, user, req) {
-  var all = [req.name].concat(Array.isArray(req.people) ? req.people : []).map(cleanName_);
-  if (all.length > MAX_PEOPLE) fail_('too_many');
-  all.forEach(function (n, i) {
-    if (all.map(norm_).indexOf(norm_(n)) !== i) fail_('name_taken', n);
+function setup() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'tick') ScriptApp.deleteTrigger(t);
   });
-  user.name = all[0];
-  user.people = all.slice(1);
-  if (typeof req.notify === 'boolean') user.notify = req.notify;
-  if (typeof req.news === 'boolean') user.news = req.news;
-  if (typeof req.photo === 'boolean') user.photo = req.photo ? who.photo : ''; // адрес берём у Google, а не со страницы
-  dbSet_('users/' + who.uid, user);
-  saveFace_(who.uid, user);
-  return user;
+  ScriptApp.newTrigger('tick').timeBased().everyMinutes(5).create();
+  tick();
+  console.log('Лог изменений: https://docs.google.com/spreadsheets/d/' + prop_('LOG_SPREADSHEET_ID'));
 }
 
-// Адрес и язык для писем. Все письма отключены - адрес не храним.
-function saveContact_(who, user, lang) {
-  var email = who.email; // нужен и при отключённых письмах: об отмене и новом времени пишем всем записанным
-  lang = MAIL.hasOwnProperty(lang) ? lang : user.lang || 'en';
-  if (user.email === email && user.lang === lang) return user;
-  user.email = email;
-  user.lang = lang;
-  dbSet_('users/' + who.uid, user);
-  return user;
-}
+function tick() { sync_(true); }
 
-// Фото тех, кто сам его выбрал: {uid: {name, url}}. Один документ на всех, чтобы не читать каждый профиль.
-function saveFace_(uid, user) {
+// full = по таймеру: ещё и лог, автозапись, сообщения о датах и отложенные письма
+function sync_(full) {
+  if (!prop_('ORIGINAL_SHEET_ID')) { console.log('Не задано свойство ORIGINAL_SHEET_ID'); return; }
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) fail_('busy');
+  if (!lock.tryLock(full ? 1000 : 20000)) return;
+  var props = PropertiesService.getScriptProperties(), post = { inbox: {}, mail: [] };
   try {
-    var faces = dbGet_('users/_faces') || {}, face = user.photo ? { name: norm_(user.name), url: user.photo } : undefined;
-    if (JSON.stringify(faces[uid]) === JSON.stringify(face)) return;
-    if (face) faces[uid] = face; else delete faces[uid];
-    dbSet_('users/_faces', faces);
+    if (!props.getProperty('DB_READY')) {
+      if (!full) return;
+      // Свойство могли стереть в редакторе: второй раз профили не переносим
+      if (fsGet_(['config/site'])[0]) props.setProperty('DB_READY', new Date().toISOString()); else migrate_(props);
+    }
+    var write = props.getProperty('FEATURE_SHEET_WRITE') === 'true';
+    if (!write) guard_(function () { importSheet_(props, post); });
+    var trainings = loadTrainings_();
+    if (full) guard_(function () { watch_(trainings, props, post); });
+    guard_(function () { saveCounts_(trainings); });
+    trainings.forEach(function (t) { trackQueue_(t, props, post); });
+    if (write) guard_(function () { mirror_(trainings, props); });
+    if (full) {
+      guard_(function () { updateLog_(trainings, props); });
+      guard_(function () { newsPost_(collectNews_(trainings, props), post); });
+      guard_(function () { saveConfig_(props); });
+      props.getKeys().forEach(function (k) {
+        if (k.indexOf('SHEET_') === 0) props.deleteProperty(k); // осталось от прошлой версии, теперь это в базе
+        if (k.indexOf('WAIT_') === 0 && time_(k.slice(5), '23:59') < Date.now()) props.deleteProperty(k);
+      });
+    }
+    guard_(function () { saveInbox_(post.inbox); });
   } finally {
     lock.releaseLock();
   }
+  guard_(function () { sendMail_(post.mail, props, full); }); // после блокировки: письма медленные
 }
 
-// Выполняет fn(тренировка, владельцы) под блокировкой, на свежих данных таблицы.
-// Владельцы: {дата: {имя: uid}} - кто кого записал через страницу.
-function withTraining_(key, fn) {
-  if (!signupOn_()) fail_('signup_off');
-  var lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) fail_('busy');
-  try {
-    var t = readTrainings_().filter(function (x) { return x.key === key; })[0];
-    if (!t || t.cancelled || t.start <= Date.now()) fail_('closed');
-    var owners = dbGet_('signups/current') || {};
-    Object.keys(owners).forEach(function (k) { if (time_(k, '23:59') < Date.now()) delete owners[k]; });
-    owners[key] = owners[key] || {};
-    fn(t, owners);
-  } finally {
-    CacheService.getScriptCache().remove('trainings');
-    lock.releaseLock();
-  }
+// Сбой одной части (например, нет доступа к таблице) не должен мешать остальным
+function guard_(fn) { try { fn(); } catch (err) { console.error(err); } }
+
+// Будущие тренировки со списками. names: сначала записанные по порядку, потом отменившие (struck).
+function loadTrainings_() {
+  var docs = fsQuery_('trainings', 'end', Date.now());
+  if (!docs.length) return [];
+  var lists = fsGet_(docs.map(function (d) { return 'lists/' + d.id; }));
+  return docs.map(function (d, i) { return training_(d.id, d.data, lists[i]); })
+    .sort(function (a, b) { return a.start - b.start; });
 }
 
-function signup_(uid, user, req) {
-  var mine = [user.name].concat(user.people), want = (Array.isArray(req.names) ? req.names : []).map(norm_);
-  var names = mine.filter(function (n) { return want.indexOf(norm_(n)) >= 0; });
-  if (!names.length || names.length !== want.length) fail_('error');
-  withTraining_(req.key, function (t, owners) {
-    var own = owners[t.key], active = active_(t).map(norm_);
-    names.forEach(function (n) { if (active.indexOf(norm_(n)) >= 0) fail_('name_taken', n); });
-    var already = active.filter(function (n) { return own[n] === uid; }).length;
-    if (already + names.length > MAX_PEOPLE) fail_('too_many');
-    var used = own['#' + uid] || 0; // «#» в именах невозможен, с именем не совпадёт
-    if (used + names.length > MAX_ROWS) fail_('too_many_changes');
-    // Сначала владелец, потом таблица: иначе при сбое осталась бы запись, которую нельзя отменить.
-    var before = JSON.stringify(owners);
-    names.forEach(function (n) { own[norm_(n)] = uid; });
-    own['#' + uid] = used + names.length;
-    dbSet_('signups/current', owners);
-    var problem = appendNames_(t, names);
-    if (problem) {
-      dbSet_('signups/current', JSON.parse(before));
-      fail_(problem);
-    }
-    trackQueue_(t, owners);
+function training_(id, d, list) {
+  var e = list && list.e || {}, owners = {};
+  var rows = Object.keys(e).map(function (k) { return { k: k, name: e[k].name, uid: e[k].uid, at: e[k].at, off: e[k].off }; })
+    .sort(function (a, b) { return (a.off - b.off) || (a.at < b.at ? -1 : a.at > b.at ? 1 : a.k < b.k ? -1 : 1); });
+  rows.forEach(function (r) { if (!r.off && r.uid) owners[norm_(r.name)] = r.uid; });
+  return {
+    id: id, key: id.split('-').reverse().join('.'), start: d.start, end: d.end, title: d.title, capacity: d.capacity,
+    cancelled: !!d.off, reason: d.off, notes: d.notes ? [d.notes] : [], taken: d.taken, waiting: d.waiting,
+    names: rows.map(function (r) { return r.name; }), struck: rows.map(function (r) { return r.off; }), owners: owners
+  };
+}
+
+// Счётчики видны и тем, кто не вошёл: имён им не показываем
+function saveCounts_(trainings) {
+  var writes = [];
+  trainings.forEach(function (t) {
+    var s = stats_(t);
+    if (s.taken === t.taken && s.waiting === t.waiting) return;
+    writes.push(fsUpdate_('trainings/' + t.id, { taken: s.taken, waiting: s.waiting }));
   });
+  fsCommit_(writes);
 }
 
-// Зачёркивает одно имя. Только то, которое этот же участник записал через страницу.
-function cancel_(uid, req) {
-  var name = norm_(req.name || '');
-  withTraining_(req.key, function (t, owners) {
-    if (owners[t.key][name] !== uid) fail_('not_yours');
-    var row = -1;
-    t.names.forEach(function (n, i) { if (row < 0 && n && !t.struck[i] && norm_(n) === name) row = i; });
-    if (row >= 0) {
-      var range = column_(t);
-      if (!unchanged_(range, t)) fail_('busy');
-      range.getCell(row + 1, 1).setFontLine('line-through');
-      SpreadsheetApp.flush();
-      t.struck[row] = true;
-    }
-    delete owners[t.key][name];
-    dbSet_('signups/current', owners);
-    trackQueue_(t, owners);
+function signupOn_() { return prop_('FEATURE_SIGNUP') === 'true'; }
+
+function saveConfig_(props) {
+  // site: флаги и адрес таблицы; их видят только вошедшие участники, в коде сайта адреса нет
+  var list = admins_(), site = { signup: signupOn_(), write: props.getProperty('FEATURE_SHEET_WRITE') === 'true', sheet: prop_('ORIGINAL_SHEET_ID') };
+  var text = JSON.stringify([list, site]);
+  if (props.getProperty('CONFIG') === text) return;
+  fsCommit_([fsSet_('config/admins', { emails: list }), fsSet_('config/site', site)]);
+  props.setProperty('CONFIG', text);
+}
+
+function head_(t) {
+  var p = t.id.split('-'), day = 'PETKNRL'.charAt(new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay());
+  return ' ' + day + ' ' + t.key + ' ' + (t.cancelled ? '-------- ' + t.reason : hours_(t).replace('–', '-') + (t.title ? ' ' + t.title : ''));
+}
+
+// Переписывает только колонки, которые изменились. Прошедшие даты и другие колонки не трогает.
+function mirror_(trainings, props) {
+  var was = JSON.parse(props.getProperty('MIRROR') || '{}'), now = {}, todo = [];
+  trainings.forEach(function (t) {
+    now[t.key] = hash_(JSON.stringify([head_(t), t.names, t.struck, t.notes]));
+    if (now[t.key] !== was[t.key]) todo.push(t);
   });
+  if (!todo.length) return;
+  var book = SpreadsheetApp.openById(prop_('ORIGINAL_SHEET_ID')), columns = findColumns_(book), months = {};
+  todo.forEach(function (t) { if (!columns[t.key]) (months[t.id.slice(0, 7)] = months[t.id.slice(0, 7)] || []).push(t); });
+  Object.keys(months).sort().forEach(function (m) { addColumns_(book, m, months[m]); });
+  if (Object.keys(months).length) columns = findColumns_(book);
+  todo.forEach(function (t) {
+    var c = columns[t.key];
+    if (!c) throw new Error('В таблице нет колонки ' + t.key);
+    writeColumn_(c, t);
+    was[t.key] = now[t.key];
+  });
+  SpreadsheetApp.flush();
+  Object.keys(was).forEach(function (k) { if (!now[k]) delete was[k]; });
+  props.setProperty('MIRROR', JSON.stringify(was));
 }
 
-// mine - свои: те, кто в профиле участника, и те, кого он записал.
-// names - все действующие записи по порядку; их видят только вошедшие участники.
-function memberView_(uid, user, got) {
-  var out = { ok: true, signup: signupOn_(), member: !!user, needCode: !!prop_('GROUP_CODE') };
-  if (user) out.profile = { name: user.name, people: user.people, ref: user.ref, max: MAX_PEOPLE, photo: !!user.photo, notify: user.notify !== false, news: user.news !== false };
-  if (user && !got) got = dbGetAll_(['signups/current', 'users/_faces']);
-  var owners = user && got[0] || {}, faces = user && got[1] || {};
-  out.trainings = loadCached_().map(function (t) {
-    var v = publicView_(t, ''), own = owners[t.key] || {};
-    var mine = user ? [user.name].concat(user.people).map(norm_) : [];
-    v.mine = !user ? [] : active_(t).map(function (n, i) {
-      return { name: n, own: own[norm_(n)] === uid, list: i < t.capacity ? 'main' : 'wait',
-        place: i < t.capacity ? i + 1 : i + 1 - t.capacity };
-    }).filter(function (p) { return p.own || mine.indexOf(norm_(p.name)) >= 0; });
-    if (user) {
-      v.names = active_(t);
-      // фото только у записи, которую человек сделал сам на своё имя; ключ - номер в names
-      v.photos = {};
-      v.names.forEach(function (n, i) {
-        var face = faces[own[norm_(n)]];
-        if (face && face.name === norm_(n)) v.photos[i] = face.url;
-      });
-      // отменившие: зачёркнуты и ниже заново не записаны
-      var now = v.names.map(norm_), seen = {};
-      v.gone = t.names.filter(function (n, i) {
-        var k = norm_(n);
-        if (!n || !t.struck[i] || now.indexOf(k) >= 0 || seen[k]) return false;
-        return seen[k] = true;
-      });
-    }
-    return v;
+function findColumns_(book) {
+  var out = {};
+  book.getSheets().slice(0, SHEETS_TO_SCAN).forEach(function (sheet) {
+    parsed_(sheet).forEach(function (c) { if (!out[c.key]) { c.sheet = sheet; out[c.key] = c; } });
   });
   return out;
 }
 
-/* ---------- Письмо тому, кто перешёл из очереди в основной состав ---------- */
+function writeColumn_(c, t) {
+  var head = c.firstRow - 1, n = c.struck.length, cells = c.sheet.getRange(c.firstRow, c.col, n, 1);
+  var names = t.names.slice(0, n), lines = t.struck.slice(0, n), active = active_(t).length;
+  if (active > n) names[n - 1] = '+ ' + (active - n + 1); // строк в таблице меньше, чем людей: полный список на сайте
+  while (names.length < n) { names.push(''); lines.push(false); }
+  cells.getMergedRanges().forEach(function (m) { m.breakApart(); });
+  cells.setValues(names.map(function (x) { return [text_(x)]; }));
+  cells.setFontLines(lines.map(function (x) { return [x ? 'line-through' : 'none']; }));
+  c.sheet.getRange(head, c.col, 1, 1).setValue(head_(t)).setNote(t.notes.join('\n'));
+  if (head > 1) {
+    var top = c.sheet.getRange(1, c.nr, 1, 1);
+    if (!top.getDisplayValue()) top.setValue('Registreerimine ainult siin / Запись только здесь: ' + APP_URL);
+  }
+}
 
-var APP_URL = 'https://werun-prants-team.web.app';
+var MONTHS = ['Jan', 'Veebr', 'Märts', 'Aprill', 'Mai', 'Juuni', 'Juuli', 'Aug', 'Sept', 'Okt', 'Nov', 'Dets'];
+
+// Нет листа месяца - создаёт его первым по образцу последнего. Есть - добавляет колонки после последней даты.
+function addColumns_(book, month, trainings) {
+  var n = trainings.length, title = MONTHS[Number(month.slice(5)) - 1] + ' ' + month.slice(2, 4), sheets = book.getSheets();
+  var sheet = sheets.filter(function (s) { return norm_(s.getName()) === norm_(title); })[0], sample = null;
+  (sheet ? [sheet] : sheets.slice(0, SHEETS_TO_SCAN)).forEach(function (s) {
+    parsed_(s).forEach(function (t) { if (!sample || (sample.t.cancelled && !t.cancelled)) sample = { sheet: s, t: t }; });
+  });
+  if (!sample) throw new Error('В таблице нет колонки-образца для ' + title);
+  var t = sample.t, head = t.firstRow - 1, rows = t.struck.length + 1, look = sample.sheet.getRange(head, t.col, rows, 1);
+  var width = sample.sheet.getColumnWidth(t.col), created = null, col;
+  try {
+    if (sheet) {
+      var last = Math.max.apply(null, parsed_(sheet).map(function (x) { return x.col; }));
+      sheet.insertColumnsAfter(last, n);
+      col = last + 1;
+    } else {
+      sheet = created = book.insertSheet(title, 0, { template: sample.sheet });
+      col = t.nr + 1;
+      if (sheet.getMaxColumns() - t.nr < n) sheet.insertColumnsAfter(sheet.getMaxColumns(), n);
+      var old = sheet.getRange(head, col, sheet.getMaxRows() - head + 1, sheet.getMaxColumns() - t.nr);
+      old.breakApart();
+      old.clear(); // это свежая копия: прошлые имена и объявления в новый месяц не переносим
+      old.clearNote();
+    }
+    var target = sheet.getRange(head, col, rows, n);
+    look.copyTo(target, { formatOnly: true });
+    target.breakApart();
+    target.setFontLine('none');
+    sheet.setColumnWidths(col, n, width);
+    sheet.getRange(head, col, 1, n).setValues([trainings.map(head_)]);
+    SpreadsheetApp.flush();
+  } catch (err) {
+    if (created) book.deleteSheet(created); // недоделанный лист с чужими именами не оставляем
+    throw err;
+  }
+}
+
+/* ---------- Сообщения: внутри приложения всегда, на почту - важные ---------- */
+
 var MAIL = {
   et: { fresh: 'Uued treeningud', off_: 'Treening jääb ära', on_: 'Treening siiski toimub', time: 'Uus kellaaeg', note: 'Teade', subject: 'Oled põhinimekirjas', body: 'Koht vabanes, nüüd põhinimekirjas:', cant: 'Ei saa tulla? Tühista registreering siin, et järgmine saaks koha:', off: 'Need kirjad saab välja lülitada profiilis.' },
   ru: { fresh: 'Новые тренировки', off_: 'Тренировка отменена', on_: 'Тренировка всё-таки будет', time: 'Новое время', note: 'Объявление', subject: 'Вы в основном составе', body: 'Освободилось место, теперь в основном составе:', cant: 'Не сможете прийти? Отмените запись здесь, чтобы место досталось следующему:', off: 'Эти письма можно отключить в профиле.' },
   en: { fresh: 'New trainings', off_: 'Training cancelled', on_: 'The training will take place after all', time: 'New time', note: 'Announcement', subject: 'You are on the main list', body: 'A place became free, now on the main list:', cant: 'Can’t come? Cancel here so that the next person gets the place:', off: 'You can turn these emails off in your profile.' }
 };
 
+// Кому: post.inbox = { uid: [сообщения] }, post.mail = [{ to, subject, body, until }]
+function put_(post, uid, item) {
+  item.id = Utilities.getUuid().slice(0, 8);
+  item.at = Date.now();
+  (post.inbox[uid] = post.inbox[uid] || []).push(item);
+}
+
 // Помнит очередь в свойстве WAIT_<дата> и пишет тем, кто был в ней, а теперь в основном составе.
-// Вызывать под блокировкой. Сбой здесь не должен мешать записи и отмене.
-function trackQueue_(t, owners) {
+function trackQueue_(t, props, post) {
   if (t.cancelled) return;
-  try {
-    var props = PropertiesService.getScriptProperties(), key = 'WAIT_' + t.key, raw = props.getProperty(key);
-    var list = active_(t), main = list.slice(0, t.capacity), mainKeys = main.map(norm_);
-    var wait = list.slice(t.capacity).map(norm_).filter(function (n) { return mainKeys.indexOf(n) < 0; });
-    var was = JSON.parse(raw || '[]'), now = JSON.stringify(wait);
-    // Сначала запоминаем, потом пишем: при сбое лучше одно потерянное письмо, чем одно и то же каждые 5 минут
+  guard_(function () {
+    var key = 'WAIT_' + t.key, raw = props.getProperty(key), list = active_(t), main = list.slice(0, t.capacity);
+    var was = JSON.parse(raw || '[]'), now = JSON.stringify(list.slice(t.capacity).map(norm_));
+    // Сначала запоминаем, потом пишем: лучше одно потерянное сообщение, чем одно и то же каждые 5 минут
     if (now !== (raw || '[]')) props.setProperty(key, now);
-    var up = main.filter(function (n) { return was.indexOf(norm_(n)) >= 0; });
+    var up = main.filter(function (n) { return was.indexOf(norm_(n)) >= 0; }), byUser = {};
     if (!up.length || t.start <= Date.now()) return;
-    var own = (owners || dbGet_('signups/current') || {})[t.key] || {}, byUser = {};
     up.forEach(function (n) {
-      var uid = own[norm_(n)];
-      if (typeof uid === 'string') (byUser[uid] = byUser[uid] || []).push(n);
+      var uid = t.owners[norm_(n)];
+      if (uid) (byUser[uid] = byUser[uid] || []).push(n);
     });
-    Object.keys(byUser).forEach(function (uid) { mailPromoted_(t, uid, byUser[uid]); });
-  } catch (err) {
-    console.error(err);
-  }
+    var uids = Object.keys(byUser), users = fsGet_(uids.map(function (u) { return 'members/' + u; }));
+    uids.forEach(function (uid, i) {
+      put_(post, uid, { type: 'up', start: t.start, end: t.end, text: '', names: byUser[uid] });
+      var user = users[i];
+      if (!user || !user.email || user.notify === false) return;
+      var m = MAIL[user.lang] || MAIL.en;
+      post.mail.push({ to: user.email, until: t.start, subject: m.subject + ': ' + t.key,
+        body: m.body + '\n' + byUser[uid].join('\n') + '\n\n' + t.key + ', ' + hours_(t) + (t.title ? ' ' + t.title : '') +
+          '\n\n' + m.cant + '\n' + APP_URL + '\n\n' + m.off });
+    });
+  });
 }
 
-function mailPromoted_(t, uid, names) {
-  try {
-    var user = dbGet_('users/' + uid);
-    if (!user || !user.email || user.notify === false) return;
-    var m = MAIL[user.lang] || MAIL.en;
-    MailApp.sendEmail(user.email, m.subject + ': ' + t.key,
-      m.body + '\n' + names.join('\n') + '\n\n' + t.key + ', ' + hours_(t) + (t.title ? ' ' + t.title : '') +
-      '\n\n' + m.cant + '\n' + APP_URL + '\n\n' + m.off, { name: 'WERUN PRANTS TEAM' });
-  } catch (err) {
-    console.error(err); // письмо одному не должно мешать остальным
-  }
+function hours_(t) {
+  return Utilities.formatDate(new Date(t.start), TZ, 'HH:mm') + '–' + Utilities.formatDate(new Date(t.end), TZ, 'HH:mm');
 }
 
-/* ---------- Письма о новых датах и изменениях ---------- */
+// Сравнивает даты с теми, о которых уже писали. Ждёт, пока данные не меняются два запуска подряд:
+// иначе на каждую правку админа уходило бы отдельное сообщение.
+function collectNews_(trainings, props) {
+  var saved = JSON.parse(props.getProperty('NEWS') || 'null'), cur = {}, events = [];
+  trainings.forEach(function (t) { cur[t.key] = [t.start, t.end, t.cancelled ? 1 : 0, hash_(t.notes.join('\n'))]; });
+  var seen = JSON.stringify(cur), known = saved ? saved.known : cur;
+  if (saved && JSON.stringify(saved.seen) === seen) {
+    trainings.forEach(function (t) {
+      var a = known[t.key], b = cur[t.key];
+      function add(type) { events.push({ type: type, t: t }); }
+      if (!a) { add('fresh'); return; }
+      if (a[2] !== b[2]) add(b[2] ? 'off_' : 'on_');
+      else if (!b[2] && (a[0] !== b[0] || a[1] !== b[1])) add('time');
+      if (a[3] !== b[3] && b[3] && !t.cancelled) add('note');
+    });
+    known = cur;
+  }
+  var next = JSON.stringify({ known: known, seen: JSON.parse(seen) });
+  if (next !== props.getProperty('NEWS')) props.setProperty('NEWS', next);
+  return events;
+}
+
+// Новые даты - всем участникам, остальное - записанным на дату, вместе с очередью, и тем, кто их записал.
+// Внутри приложения сообщение получают все. На почту: отмена, возврат и новое время - всегда,
+// новые даты и объявления - только если человек сам включил (news). Каждому одно письмо.
+function newsPost_(events, post) {
+  if (!events.length) return;
+  var users = fsList_('members');
+  Object.keys(users).forEach(function (uid) {
+    var u = users[uid], m = MAIL[u.lang] || MAIL.en, parts = [], first = '', optional = false, urgent = false, until = 0;
+    var mine = [u.name].concat(u.people || []).map(norm_);
+    ['off_', 'time', 'on_', 'fresh', 'note'].forEach(function (type) {
+      var must = type !== 'fresh' && type !== 'note', lines = [];
+      events.forEach(function (e) {
+        var t = e.t, names = active_(t).filter(function (n) { return t.owners[norm_(n)] === uid || mine.indexOf(norm_(n)) >= 0; });
+        if (e.type !== type || (type !== 'fresh' && !names.length)) return;
+        var text = type === 'note' ? t.notes.join('\n') : t.reason;
+        put_(post, uid, { type: type, start: t.start, end: t.end, text: text, names: type === 'fresh' ? [] : names });
+        lines.push(type === 'note' ? t.key + ': ' + text : t.key + (t.cancelled ? ' – ' + t.reason : ', ' + hours_(t)) + (t.title ? ' ' + t.title : ''));
+        until = Math.max(until, t.start);
+      });
+      if (!lines.length || (!must && u.news !== true)) return;
+      if (must) urgent = true; else optional = true;
+      first = first || m[type] + ': ' + lines[0].slice(0, 10) + (lines.length > 1 ? ' +' + (lines.length - 1) : '');
+      parts.push(m[type] + ':\n' + lines.join('\n'));
+    });
+    if (parts.length && u.email) {
+      post.mail.push({ to: u.email, until: until, later: !urgent, subject: first, body: parts.join('\n\n') + '\n\n' + APP_URL + (optional ? '\n\n' + m.off : '') });
+    }
+  });
+}
+
+var INBOX_SIZE = 30;
+
+function saveInbox_(inbox) {
+  var uids = Object.keys(inbox);
+  if (!uids.length) return;
+  var old = fsGet_(uids.map(function (u) { return 'inbox/' + u; }));
+  fsCommit_(uids.map(function (uid, i) {
+    return fsSet_('inbox/' + uid, { items: inbox[uid].reverse().concat(old[i] ? old[i].items : []).slice(0, INBOX_SIZE) });
+  }));
+}
+
+// Что не поместилось в дневной лимит Google, ждёт в outbox/now и уходит, когда лимит обновится.
+function sendMail_(list, props, full) {
+  var waiting = props.getProperty('OUTBOX') === '1', left = MailApp.getRemainingDailyQuota();
+  if (waiting && (full || list.length)) list = JSON.parse((fsGet_(['outbox/now'])[0] || { json: '[]' }).json).concat(list);
+  else if (!list.length) return;
+  var rest = [];
+  list.sort(function (a, b) { return !!a.later - !!b.later; }); // отмены и очередь раньше новостей
+  list.forEach(function (x) {
+    if (x.until < Date.now()) return; // тренировка уже прошла
+    if (left-- <= 0) { rest.push(x); return; }
+    try {
+      MailApp.sendEmail(x.to, x.subject, x.body, { name: 'WERUN PRANTS TEAM' });
+    } catch (err) {
+      console.error(err); // письмо одному не должно мешать остальным
+    }
+  });
+  if (!rest.length && !waiting) return;
+  fsCommit_([fsSet_('outbox/now', { json: JSON.stringify(rest) })]);
+  if (rest.length) props.setProperty('OUTBOX', '1'); else props.deleteProperty('OUTBOX');
+}
 
 /* ---------- Письмо с событием: почта предлагает добавить тренировку в календарь ---------- */
 
@@ -354,7 +400,10 @@ var MAIL_RESERVE = 20;   // остаток дневного лимита Google 
 
 function sendInvite_(who, req) {
   if (!who.email) fail_('no_email');
-  var t = readTrainings_().filter(function (x) { return x.key === req.key; })[0];
+  if (!/^\d{4}-\d\d-\d\d$/.test(req.id)) fail_('closed');
+  var got = fsGet_(['trainings/' + req.id, 'members/' + who.uid]);
+  if (!got[1]) fail_('not_member');
+  var t = got[0] && training_(req.id, got[0], null);
   if (!t || t.cancelled || t.start <= Date.now()) fail_('closed');
   var cache = CacheService.getScriptCache(), sent = Number(cache.get('invite_' + who.uid) || 0);
   if (sent >= MAX_INVITES || MailApp.getRemainingDailyQuota() <= MAIL_RESERVE) fail_('mail_limit');
@@ -395,307 +444,83 @@ function ics_(t, title, notes) {
     'END:VEVENT', 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
 }
 
-function hours_(t) {
-  return Utilities.formatDate(new Date(t.start), TZ, 'HH:mm') + '–' + Utilities.formatDate(new Date(t.end), TZ, 'HH:mm');
-}
+/* ---------- Firestore с правами владельца скрипта ---------- */
 
-// Сравнивает даты с теми, о которых уже писали. Ждёт, пока таблица не меняется два запуска подряд:
-// иначе на каждую правку админа уходило бы отдельное письмо. Возвращает события, письма шлёт sendNews_.
-function collectNews_(trainings, props) {
-  var saved = JSON.parse(props.getProperty('NEWS') || 'null'), cur = {}, events = [];
-  trainings.forEach(function (t) { cur[t.key] = [t.start, t.end, t.cancelled ? 1 : 0, hash_(t.notes.join('\n'))]; });
-  var known = saved ? saved.known : cur;
-  var stable = saved && JSON.stringify(saved.seen) === JSON.stringify(cur);
-  if (stable) {
-    trainings.forEach(function (t) {
-      var a = known[t.key], b = cur[t.key];
-      var ev = { key: t.key, line: t.key + (t.cancelled ? ' – ' + hideLinks_(t.reason || '') : ', ' + hours_(t)) + (t.title ? ' ' + t.title : ''), names: namesOn_(t, props) };
-      function add(type, line) { events.push({ type: type, key: ev.key, line: line || ev.line, names: ev.names }); }
-      if (!a) { add('fresh'); return; }
-      if (a[2] !== b[2]) add(b[2] ? 'off_' : 'on_');
-      else if (!b[2] && (a[0] !== b[0] || a[1] !== b[1])) add('time');
-      var text = t.notes.map(hideLinks_).filter(String).join('\n');
-      if (a[3] !== b[3] && text && !t.cancelled) add('note', text);
-    });
-    // дата, пропавшая с листа, остаётся известной, пока не пройдёт
-    Object.keys(known).forEach(function (k) { if (!cur[k] && time_(k, '23:59') > Date.now()) cur[k] = known[k]; });
-    known = cur;
-  }
-  var seen = {};
-  trainings.forEach(function (t) { seen[t.key] = [t.start, t.end, t.cancelled ? 1 : 0, hash_(t.notes.join('\n'))]; });
-  var next = JSON.stringify({ known: known, seen: seen });
-  if (next !== props.getProperty('NEWS')) props.setProperty('NEWS', next);
-  return events;
-}
-
-// Кто записан, вместе с очередью. У отменённой тренировки берём имена, оставшиеся в колонке,
-// и последний список из лога: при отмене руками текст пишут поверх имён.
-function listOn_(t, props) {
-  if (!t.cancelled) return active_(t);
-  var old = JSON.parse(props.getProperty('LIST_' + t.key) || 'null'), seen = {};
-  return t.kept.concat(old ? old.active : []).filter(function (n) {
-    var k = norm_(n);
-    return seen[k] ? false : seen[k] = true;
+function fs_(method, path, body) {
+  var res = UrlFetchApp.fetch('https://firestore.googleapis.com/v1/' + fsRoot_() + path, {
+    method: method, contentType: 'application/json', payload: body ? JSON.stringify(body) : undefined, muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'x-goog-user-project': prop_('FIREBASE_PROJECT_ID') }
   });
+  if (res.getResponseCode() !== 200) throw new Error('Firestore ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 300));
+  return JSON.parse(res.getContentText());
 }
-function namesOn_(t, props) { return listOn_(t, props).map(norm_); }
+function fsRoot_() { return 'projects/' + prop_('FIREBASE_PROJECT_ID') + '/databases/(default)/documents'; }
 
-// Чьё это имя: записал со своего аккаунта или указал в профиле себя либо своего человека
-function owns_(uid, user, own, name) {
-  return own[name] === uid || [user.name].concat(user.people).map(norm_).indexOf(name) >= 0;
+function enc_(v) {
+  if (v === null || v === undefined) return { nullValue: null };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'number') return { integerValue: String(Math.round(v)) };
+  if (typeof v === 'string') return { stringValue: v };
+  if (v.time) return { timestampValue: v.time };
+  if (Array.isArray(v)) return { arrayValue: { values: v.map(enc_) } };
+  var f = {};
+  Object.keys(v).forEach(function (k) { f[k] = enc_(v[k]); });
+  return { mapValue: { fields: f } };
 }
-
-// Кому письмо не дойдёт: имя вписано только в таблицу или адреса ещё нет. Показываем админу.
-function withoutMail_(key, names) {
-  try {
-    var own = (dbGet_('signups/current') || {})[key] || {}, users = dbList_('users');
-    return names.filter(function (n) {
-      return !Object.keys(users).some(function (uid) {
-        return uid.charAt(0) !== '_' && users[uid].email && owns_(uid, users[uid], own, norm_(n));
-      });
-    });
-  } catch (err) {
-    console.error(err); // изменение уже записано, ошибкой его не показываем
-    return names;
+// Время остаётся строкой вида 2027-01-03T10:00:00.123456Z, приведённой к одной длине, чтобы её можно было сравнивать
+function dec_(v) {
+  if ('mapValue' in v) return decAll_(v.mapValue.fields);
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(dec_);
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('timestampValue' in v) {
+    var p = v.timestampValue.replace('Z', '').split('.');
+    return p[0] + '.' + ((p[1] || '') + '000000000').slice(0, 9);
   }
+  if ('nullValue' in v) return null;
+  return v[Object.keys(v)[0]];
+}
+function decAll_(fields) {
+  var out = {};
+  Object.keys(fields || {}).forEach(function (k) { out[k] = dec_(fields[k]); });
+  return out;
 }
 
-// Новые даты - всем участникам, объявления - записанным на эту дату; их можно отключить (news).
-// Отмена, возврат и новое время - всем записанным всегда. Каждому одно письмо.
-function sendNews_(events) {
-  if (!events.length) return;
-  var owners = dbGet_('signups/current') || {}, users = dbList_('users'), left = MailApp.getRemainingDailyQuota() - 5, missed = 0;
-  Object.keys(users).forEach(function (uid) {
-    var u = users[uid];
-    if (uid.charAt(0) === '_' || !u.email) return;
-    var optional = false, m = MAIL[u.lang] || MAIL.en, parts = [], first = '';
-    ['off_', 'time', 'on_', 'fresh', 'note'].forEach(function (type) {
-      var lines = [], must = type !== 'fresh' && type !== 'note';
-      if (!must && u.news === false) return;
-      events.forEach(function (e) {
-        var own = owners[e.key] || {};
-        var concerns = type === 'fresh' || e.names.some(function (n) { return owns_(uid, u, own, n); });
-        if (e.type === type && concerns && lines.indexOf(e.line) < 0) lines.push(e.line);
-      });
-      if (!lines.length) return;
-      if (!must) optional = true;
-      first = first || m[type] + (type === 'note' ? '' : ': ' + lines[0].slice(0, 10) + (lines.length > 1 ? ' +' + (lines.length - 1) : ''));
-      parts.push(m[type] + ':\n' + lines.join('\n'));
-    });
-    if (!parts.length) return;
-    if (left-- <= 0) { missed++; return; }
-    try {
-      MailApp.sendEmail(u.email, first, parts.join('\n\n') + '\n\n' + APP_URL + (optional ? '\n\n' + m.off : ''), { name: 'WERUN PRANTS TEAM' });
-    } catch (err) {
-      console.error(err);
-    }
+// Несколько документов сразу, в том же порядке; нет документа - null
+function fsGet_(paths) {
+  if (!paths.length) return [];
+  var by = {}, root = fsRoot_() + '/';
+  fs_('post', ':batchGet', { documents: paths.map(function (p) { return root + p; }) }).forEach(function (r) {
+    if (r.found) by[r.found.name.slice(root.length)] = decAll_(r.found.fields);
   });
-  if (missed) console.error('Дневной лимит писем Google исчерпан, не отправлено: ' + missed);
+  return paths.map(function (p) { return by[p] || null; });
 }
-
-/* ---------- Новые даты, только админ ---------- */
-
-var MONTHS = ['Jan', 'Veebr', 'Märts', 'Aprill', 'Mai', 'Juuni', 'Juuli', 'Aug', 'Sept', 'Okt', 'Nov', 'Dets'];
-var MAX_DATES = 15;
-
-// req.month: '2027-01', req.dates: [{date: '2027-01-03', from: '15:30', to: '16:45'}]
-// или без тренировки: {date: '2027-01-10', off: 'TRENNI EI TOIMU'}
-function isTime_(from, to) {
-  var hm = /^([01]\d|2[0-3]):[0-5]\d$/;
-  return hm.test(from) && hm.test(to) && from < to;
+function fsQuery_(collection, field, after) {
+  return fs_('post', ':runQuery', { structuredQuery: { from: [{ collectionId: collection }],
+    where: { fieldFilter: { field: { fieldPath: field }, op: 'GREATER_THAN', value: enc_(after) } } } })
+    .filter(function (r) { return r.document; })
+    .map(function (r) { return { id: r.document.name.split('/').pop(), data: decAll_(r.document.fields) }; });
 }
-function offText_(s) {
-  s = s.replace(/\s+/g, ' ').trim();
-  // дату и время в тексте таблица приняла бы за заголовок тренировки
-  if (s.length > 60 || !/\p{L}{2}/u.test(s) || TIME_RE.test(s) || DATE_RE.test(s)) fail_('bad_text');
-  return s;
-}
-
-function checkDates_(req) {
-  var list = Array.isArray(req.dates) ? req.dates : [], seen = {};
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(req.month) || !list.length || list.length > MAX_DATES) fail_('bad_date');
-  return list.map(function (d) {
-    var m = /^(\d{4}-\d{2})-(\d{2})$/.exec(d.date);
-    var off = typeof d.off === 'string' ? offText_(d.off) : null;
-    if (!m || m[1] !== req.month || (off === null && !isTime_(d.from, d.to))) fail_('bad_date', String(d.date).slice(0, 10));
-    var y = Number(m[1].slice(0, 4)), mon = Number(m[1].slice(5)), day = new Date(Date.UTC(y, mon - 1, Number(m[2])));
-    var key = m[2] + '.' + pad_(mon) + '.' + y;
-    if (day.getUTCMonth() !== mon - 1 || time_(key, off === null ? d.from : '23:59') <= Date.now()) fail_('bad_date', key);
-    if (seen[key]) fail_('date_exists', key);
-    seen[key] = true;
-    return { key: key, off: off, head: ' ' + 'PETKNRL'.charAt(day.getUTCDay()) + ' ' + key + ' ' + (off === null ? d.from + '-' + d.to : '--------') };
-  }).sort(function (a, b) { return a.key < b.key ? -1 : 1; });
-}
-
-// Нет листа месяца - создаёт его первым по образцу последнего. Есть - добавляет колонки после последней даты.
-function addDates_(req) {
-  if (!signupOn_()) fail_('signup_off');
-  var dates = checkDates_(req), n = dates.length;
-  var title = MONTHS[Number(req.month.slice(5)) - 1] + ' ' + req.month.slice(2, 4);
-  var lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) fail_('busy');
-  try {
-    var book = SpreadsheetApp.openById(spreadsheetId_()), sheets = book.getSheets();
-    var sheet = sheets.filter(function (s) { return norm_(s.getName()) === norm_(title); })[0], all = [], sample = null;
-    sheets.slice(0, SHEETS_TO_SCAN).concat(sheet || []).forEach(function (s) {
-      var list = parsed_(s);
-      all = all.concat(list);
-      // образец: обычная (не отменённая) колонка; для существующего месяца - с его же листа
-      if (!sample || s === sheet) list.forEach(function (t) { if (!t.cancelled && (!sample || sample.sheet !== s)) sample = { sheet: s, t: t }; });
-    });
-    dates.forEach(function (d) {
-      if (all.some(function (t) { return t.key === d.key; })) fail_('date_exists', d.key);
-    });
-    if (!sample || (sheet && sample.sheet !== sheet)) fail_('no_sample');
-
-    var t = sample.t, head = t.firstRow - 1, rows = t.names.length + 1, look = sample.sheet.getRange(head, t.col, rows, 1);
-    var width = sample.sheet.getColumnWidth(t.col), created = null, col;
-    try {
-      if (sheet) {
-        var last = Math.max.apply(null, parsed_(sheet).map(function (x) { return x.col; }));
-        sheet.insertColumnsAfter(last, n);
-        col = last + 1;
-      } else {
-        sheet = created = book.insertSheet(title, 0, { template: sample.sheet });
-        col = t.nr + 1;
-        if (sheet.getMaxColumns() - t.nr < n) sheet.insertColumnsAfter(sheet.getMaxColumns(), n);
-        var old = sheet.getRange(head, col, sheet.getMaxRows() - head + 1, sheet.getMaxColumns() - t.nr);
-        old.breakApart();
-        old.clear(); // это свежая копия: прошлые имена и объявления в новый месяц не переносим
-        old.clearNote();
-      }
-      var target = sheet.getRange(head, col, rows, n);
-      look.copyTo(target, { formatOnly: true });
-      target.setFontLine('none');
-      sheet.setColumnWidths(col, n, width);
-      sheet.getRange(head, col, 1, n).setValues([dates.map(function (d) { return d.head; })]);
-      dates.forEach(function (d, i) {
-        if (d.off === null) return;
-        // как в прошлых месяцах: одна большая ячейка на все места основного состава
-        sheet.getRange(head + 1, col + i, t.capacity, 1).merge().setValue(text_(d.off))
-          .setHorizontalAlignment('center').setVerticalAlignment('middle').setWrap(true);
-      });
-      SpreadsheetApp.flush();
-    } catch (err) {
-      if (created) book.deleteSheet(created); // недоделанный лист с чужими именами не оставляем
-      throw err;
-    }
-  } finally {
-    CacheService.getScriptCache().remove('trainings');
-    lock.releaseLock();
-  }
-}
-
-// Меняет одну дату: {key, from, to} - новое время или снова будет, {key, off: 'текст'} - отмена.
-// Пишет только в заголовок колонки, записанные остаются на местах.
-function editDate_(req) {
-  if (!signupOn_()) fail_('signup_off');
-  var off = typeof req.off === 'string' ? offText_(req.off) : null;
-  if (off === null && !isTime_(req.from, req.to)) fail_('bad_date');
-  var lock = LockService.getScriptLock();
-  if (!lock.tryLock(15000)) fail_('busy');
-  try {
-    var t = readTrainings_().filter(function (x) { return x.key === req.key; })[0];
-    if (!t || (!t.cancelled && t.start <= Date.now())) fail_('closed');
-    if (off === null && time_(t.key, req.from) <= Date.now()) fail_('bad_date', t.key);
-    var range = column_(t), cell = range.offset(-1, 0, 1, 1), head = cell.getDisplayValue(), d = head.match(DATE_RE);
-    // колонку могли сдвинуть, пока мы читали
-    if (!d || pad_(d[1]) + '.' + pad_(d[2]) + '.' + d[3] !== t.key) fail_('busy');
-    var props = PropertiesService.getScriptProperties(), saved = 'HEAD_' + t.key;
-    var day = head.slice(0, d.index + d[0].length), hours = req.from + '-' + req.to, next;
-    if (off !== null) {
-      if (!t.cancelled) props.setProperty(saved, head); // чтобы вернуть название, если тренировка всё-таки будет
-      next = day + ' -------- ' + off;
-    } else if (!t.cancelled) next = head.replace(TIME_RE, hours);
-    else {
-      var was = props.getProperty(saved) || '';
-      next = TIME_RE.test(was) ? was.replace(TIME_RE, hours) : day + ' ' + hours;
-    }
-    if (t.cancelled) clearReason_(range, t);
-    cell.setValue(next);
-    SpreadsheetApp.flush();
-    if (off === null) props.deleteProperty(saved);
-    return { key: t.key, names: listOn_(t, props) };
-  } finally {
-    CacheService.getScriptCache().remove('trainings');
-    lock.releaseLock();
-  }
-}
-
-// Убирает «TRENNI EI TOIMU» из самой колонки: там он стоит у дат, созданных без тренировки, и у отменённых вручную.
-function clearReason_(range, t) {
-  var values = range.getDisplayValues().map(function (r) { return r[0].trim(); }), one = values.filter(String).length === 1;
-  values.forEach(function (v, i) {
-    if (!v || !(/ei\s+toimu/i.test(v) || (one && v === t.reason))) return;
-    var cell = range.getCell(i + 1, 1);
-    cell.getMergedRanges().forEach(function (m) { m.breakApart(); });
-    cell.setValue('');
-  });
-}
-
-/* ---------- Firestore: доступ только у скрипта, правила базы закрыты для всех ---------- */
-
-function dbRequest_(path, options) {
-  options.headers = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'x-goog-user-project': prop_('FIREBASE_PROJECT_ID') };
-  options.muteHttpExceptions = true;
-  options.url = 'https://firestore.googleapis.com/v1/projects/' + prop_('FIREBASE_PROJECT_ID') + '/databases/(default)/documents/' + path;
-  return options;
-}
-
-function db_(path, options) {
-  var r = dbRequest_(path, options), url = r.url;
-  delete r.url;
-  return UrlFetchApp.fetch(url, r);
-}
-
-function dbGet_(path) { return dbValue_(db_(path, { method: 'get' })); }
-
-// Несколько документов одновременно: столько же времени, сколько один
-function dbGetAll_(paths) {
-  return UrlFetchApp.fetchAll(paths.map(function (p) { return dbRequest_(p, { method: 'get' }); })).map(dbValue_);
-}
-
-function dbValue_(res) {
-  var code = res.getResponseCode();
-  if (code === 404) return null;
-  if (code !== 200) throw new Error('Firestore ' + code + ': ' + res.getContentText().slice(0, 300));
-  return JSON.parse(JSON.parse(res.getContentText()).fields.json.stringValue);
-}
-
-// Все документы коллекции: {id: значение}
-function dbList_(name) {
+// Вся коллекция: { id: данные }
+function fsList_(collection) {
   var out = {}, page = '';
   do {
-    var res = db_(name + '?pageSize=300' + (page ? '&pageToken=' + encodeURIComponent(page) : ''), { method: 'get' });
-    if (res.getResponseCode() !== 200) throw new Error('Firestore ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 300));
-    var data = JSON.parse(res.getContentText());
-    (data.documents || []).forEach(function (d) { out[d.name.split('/').pop()] = JSON.parse(d.fields.json.stringValue); });
+    var data = fs_('get', '/' + collection + '?pageSize=300' + (page ? '&pageToken=' + encodeURIComponent(page) : ''));
+    (data.documents || []).forEach(function (d) { out[d.name.split('/').pop()] = decAll_(d.fields); });
     page = data.nextPageToken;
   } while (page);
   return out;
 }
-
-function dbSet_(path, value) {
-  var res = db_(path, { method: 'patch', contentType: 'application/json',
-    payload: JSON.stringify({ fields: { json: { stringValue: JSON.stringify(value) } } }) });
-  if (res.getResponseCode() !== 200) throw new Error('Firestore ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 300));
+function fsSet_(path, data) { return { update: { name: fsRoot_() + '/' + path, fields: enc_(data).mapValue.fields } }; }
+// Меняет только названные поля и только если документ есть
+function fsUpdate_(path, data) {
+  var w = fsSet_(path, data);
+  w.updateMask = { fieldPaths: Object.keys(data) };
+  w.currentDocument = { exists: true };
+  return w;
 }
+function fsCommit_(writes) { if (writes.length) fs_('post', ':commit', { writes: writes }); }
 
-/* ---------- Чтение таблицы ---------- */
-
-function spreadsheetId_() {
-  var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
-  if (!id) throw new Error('Не задано свойство SPREADSHEET_ID в Script Properties');
-  return id;
-}
-
-function readTrainings_() {
-  var sheets = SpreadsheetApp.openById(spreadsheetId_()).getSheets().slice(0, SHEETS_TO_SCAN);
-  var now = Date.now(), all = [];
-  sheets.forEach(function (sh) { all = all.concat(parsed_(sh)); });
-  return all.filter(function (t) { return t.end > now; })
-    .sort(function (a, b) { return a.start - b.start; });
-}
+/* ---------- Чтение таблицы: где какая колонка, и перенос старых данных ---------- */
 
 function parsed_(sh) {
   var rows = Math.min(sh.getLastRow(), 80), cols = sh.getLastColumn();
@@ -759,8 +584,8 @@ function parseSheet_(v, lines, sheetId) {
       start: time_(day, tm ? pad_(tm[1]) + ':' + tm[2] : '00:00'),
       end: time_(day, tm ? pad_(tm[3]) + ':' + tm[4] : '23:59'),
       title: tm ? head.slice(head.indexOf(tm[0]) + tm[0].length).trim() : '',
-      cancelled: cancelled, reason: off, names: cancelled ? [] : names, struck: struck,
-      kept: !cancelled ? [] : names.filter(function (n, i) { return n && !struck[i] && n !== off && !/ei\s+toimu/i.test(n); }), notes: notes
+      cancelled: cancelled, reason: off, struck: struck,
+      rows: names.map(function (n, i) { return { name: cancelled && (n === off || /ei\s+toimu/i.test(n)) ? '' : n, off: struck[i] }; }), notes: notes
     });
   }
   return out;
@@ -769,6 +594,134 @@ function parseSheet_(v, lines, sheetId) {
 function pad_(s) { return ('0' + s).slice(-2); }
 function time_(day, hm) { return Utilities.parseDate(day + ' ' + hm, TZ, 'dd.MM.yyyy HH:mm').getTime(); }
 function norm_(s) { return String(s).toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim(); }
+
+// Один раз: профили из старых документов и все будущие даты из таблицы. Старые документы не удаляет.
+// Прежние записи с сайта (signups) не берём: они делались на тестовой копии таблицы. Январские удаляем.
+function migrate_(props) {
+  var now = Date.now(), writes = [], users = {}, faces = {};
+  var docs = fsList_('users');
+  Object.keys(docs).forEach(function (uid) { if (uid.charAt(0) !== '_') users[uid] = JSON.parse(docs[uid].json); });
+  faces = docs._faces ? JSON.parse(docs._faces.json) : {};
+
+  Object.keys(users).forEach(function (uid) {
+    var u = users[uid];
+    writes.push(fsSet_('members/' + uid, { name: u.name, people: (u.people || []).slice(0, 5), email: u.email || '', lang: u.lang || 'et',
+      notify: u.notify !== false, news: false, seen: now, joined: u.joined || now }));
+  });
+  writes.push(fsSet_('faces/all', faces));
+  var old = fsGet_(['signups/current'])[0], kept = old && JSON.parse(old.json);
+  if (kept) {
+    Object.keys(kept).forEach(function (day) { if (/\.01\.2027$/.test(day)) delete kept[day]; });
+    writes.push(fsSet_('signups/current', { json: JSON.stringify(kept) }));
+  }
+
+  fsCommit_(writes);
+  // Служебные свойства остались от прошлой таблицы
+  props.getKeys().forEach(function (k) { if (/^(STATE|NEWS|MIRROR|(LIST|WAIT)_\d.*)$/.test(k)) props.deleteProperty(k); });
+  importSheet_(props, null);
+  saveConfig_(props);
+  props.setProperty('DB_READY', new Date(now).toISOString());
+}
+
+/* ---------- Из таблицы в базу, только чтение таблицы ---------- */
+
+// Люди колонки по порядку. Отменил и записался снова: остаётся действующая запись.
+// Два действующих тёзки: второй получает номер.
+function sheetPeople_(rows) {
+  var by = {}, out = [];
+  [false, true].forEach(function (off) {
+    rows.forEach(function (r, i) {
+      if (!r.name || r.off !== off) return;
+      var name = r.name.replace(/\s+/g, ' ').slice(0, 40), key = norm_(name);
+      if (by[key] && off) return;
+      for (var n = 2; by[key]; n++) { name = r.name.slice(0, 35) + ' (' + n + ')'; key = norm_(name); }
+      by[key] = true;
+      out.push([key, name, off, i]);
+    });
+  });
+  return out;
+}
+
+// Прошлое состояние каждой колонки хранится в базе, sheet/<дата>: редактор свойств скрипта при сохранении
+// может стереть то, что скрипт записал сам. В базу идёт только разница с прошлым состоянием,
+// поэтому то, что сделано на сайте, остаётся, пока это же не изменят в таблице.
+function importSheet_(props, post) {
+  var now = Date.now(), found = {}, saved = fsList_('sheet');
+  SpreadsheetApp.openById(prop_('ORIGINAL_SHEET_ID')).getSheets().slice(0, SHEETS_TO_SCAN).forEach(function (s) {
+    parsed_(s).forEach(function (t) { if (!found[dayId_(t.key)]) found[dayId_(t.key)] = t; });
+  });
+  Object.keys(found).forEach(function (id) {
+    var t = found[id];
+    if (t.end <= now) return;
+    var cur = { end: t.end, people: sheetPeople_(t.rows), head: { start: t.start, end: t.end, title: hideLinks_(t.title).slice(0, 80), capacity: t.capacity,
+      off: t.cancelled ? hideLinks_(t.reason).slice(0, 60) || 'TRENNI EI TOIMU' : '', notes: t.notes.map(hideLinks_).filter(String).join('\n').slice(0, 1000) } };
+    var raw = saved[id] && saved[id].json, was = raw ? JSON.parse(raw) : null;
+    if (t.cancelled && raw) cur.people = was.people; // имена часто стирают, чтобы написать об отмене: людей не теряем
+    var text = JSON.stringify(cur);
+    if (raw !== text) importColumn_(id, was, cur, now, fsSet_('sheet/' + id, { json: text }));
+  });
+  Object.keys(saved).forEach(function (id) {
+    if (found[id]) return;
+    if (JSON.parse(saved[id].json).end > now) {
+      if (!post) return;
+      adminUids_().forEach(function (uid) {
+        put_(post, uid, { type: 'admin', start: 0, end: 0, text: id.split('-').reverse().join('.') + ': в таблице этой даты больше нет, на сайте она осталась. Если тренировки не будет, отмените её на сайте.', names: [] });
+      });
+    }
+    fsCommit_([{ delete: fsRoot_() + '/sheet/' + id }]);
+  });
+}
+
+function dayId_(key) { return key.split('.').reverse().join('-'); }
+
+function importColumn_(id, was, cur, now, save) {
+  var docs = fsGet_(['trainings/' + id, 'lists/' + id]), day = docs[0], e = docs[1] && docs[1].e || {};
+  var old = {}, here = {}, set = {}, drop = [], writes = [save];
+  // Прошлого состояния нет: из таблицы пришли все, у кого нет uid
+  if (!was) was = { head: {}, people: Object.keys(e).filter(function (k) { return !e[k].uid; }).map(function (k) { return [k, e[k].name, e[k].off, -1]; }) };
+  was.people.forEach(function (p) { old[p[0]] = p; });
+  cur.people.forEach(function (p) { here[p[0]] = p; });
+  cur.people.forEach(function (p, n) {
+    var key = p[0], o = old[key], x = e[key];
+    if (o && o[2] === p[2] && o[1] === p[1]) return;
+    if (p[2]) { // зачеркнули
+      if (!x) set[key] = { name: p[1], uid: '', off: true, at: { time: new Date(now + n).toISOString() } };
+      else if (o && !o[2] && !x.off) set[key] = { name: x.name, uid: x.uid, off: true, at: { time: stamp_(x.at) } };
+      return;
+    }
+    if (x && !x.off) return;
+    // Исправили имя или вернули зачёркнутое в той же строке: место в очереди сохраняется
+    var before = o && o[3] === p[3] ? o : was.people.filter(function (q) { return q[3] === p[3] && !q[2] && !here[q[0]]; })[0];
+    var y = before && e[before[0]], keep = y && !y.uid && (before === o || !y.off);
+    set[key] = { name: p[1], uid: '', off: false, at: { time: keep ? stamp_(y.at) : new Date(now + n).toISOString() } };
+    if (keep && before !== o) drop.push(before[0]);
+  });
+  was.people.forEach(function (p) { // стёрли из таблицы; записанных через сайт это не касается
+    if (!here[p[0]] && e[p[0]] && !e[p[0]].uid && drop.indexOf(p[0]) < 0) drop.push(p[0]);
+  });
+
+  if (!day) {
+    var data = { taken: 0, waiting: 0 };
+    Object.keys(cur.head).forEach(function (k) { data[k] = cur.head[k]; });
+    writes.push(fsSet_('trainings/' + id, data));
+  } else {
+    var diff = {};
+    Object.keys(cur.head).forEach(function (k) { if (cur.head[k] !== was.head[k] && cur.head[k] !== day[k]) diff[k] = cur.head[k]; });
+    if (Object.keys(diff).length) writes.push(fsUpdate_('trainings/' + id, diff));
+  }
+  if (!docs[1]) writes.push(fsSet_('lists/' + id, { e: set, k: '' }));
+  else if (Object.keys(set).length || drop.length) {
+    // Меняем только свои поля: в эту же секунду кто-то может записаться на сайте
+    var w = fsUpdate_('lists/' + id, { e: set });
+    w.updateMask.fieldPaths = Object.keys(set).concat(drop).map(function (k) { return 'e.`' + k.replace(/[\\`]/g, '\\$&') + '`'; });
+    writes.push(w);
+  }
+  fsCommit_(writes);
+}
+
+function stamp_(at) { return /Z$/.test(at) ? at : at + 'Z'; }
+
+/* ---------- Лог изменений и подсказки, только админ ---------- */
 
 // Действующие записи по порядку: есть имя и оно не зачёркнуто.
 function active_(t) {
@@ -797,71 +750,42 @@ function listed_(t, names) {
   return t.names.some(function (n) { return n && want.indexOf(norm_(n)) >= 0; });
 }
 
-/* ---------- Таймер: каждые 5 минут ---------- */
-
-function setup() {
-  ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'tick') ScriptApp.deleteTrigger(t);
+// Что изменилось с прошлого запуска, глазами админа: сообщение в приложении, не письмо
+function watch_(trainings, props, post) {
+  var me = adminNames_(props), first = props.getProperty('STATE') === null, old = JSON.parse(props.getProperty('STATE') || '{}');
+  var msgs = [], state = {};
+  trainings.forEach(function (t) {
+    var o = old[t.key], pos = position_(t, me);
+    // seen: ваше имя уже было в списке. Если запись отменена, заново не записываем.
+    var seen = listed_(t, me) || !!(o && o.seen);
+    if (signupOn_() && props.getProperty('FEATURE_AUTO_REGISTER') === 'true') {
+      var done = autoRegister_(t, me, pos, seen);
+      if (done) {
+        msgs.push(t.key + ': ' + done);
+        pos = position_(t, me);
+        seen = true;
+        if (o) o.main = true; // чтобы не сообщить об этом же второй раз
+      }
+    }
+    var s = stats_(t), free = t.capacity - s.taken;
+    if (!first) describeChanges_(t, o, pos, free, s.waiting, msgs);
+    state[t.key] = { free: free, main: !!(pos && pos.list === 'main'), seen: seen, cancelled: t.cancelled, notes: hash_(t.notes.join('\n')) };
   });
-  ScriptApp.newTrigger('tick').timeBased().everyMinutes(5).create();
-  tick();
-  console.log('Лог изменений: https://docs.google.com/spreadsheets/d/' +
-    PropertiesService.getScriptProperties().getProperty('LOG_SPREADSHEET_ID'));
+  props.setProperty('STATE', JSON.stringify(state));
+  if (msgs.length) adminUids_().forEach(function (uid) {
+    msgs.forEach(function (text) { put_(post, uid, { type: 'admin', start: 0, end: 0, text: text, names: [] }); });
+  });
 }
 
-function tick() {
-  var lock = LockService.getScriptLock();
-  if (!lock.tryLock(1000)) return;
-  var news = [];
-  try {
-    var props = PropertiesService.getScriptProperties();
-    var me = adminNames_(props);
-    var first = props.getProperty('STATE') === null;
-    var old = JSON.parse(props.getProperty('STATE') || '{}');
-    var trainings = readTrainings_(), msgs = [], state = {};
+function adminUids_() {
+  var users = fsList_('members'), list = admins_();
+  return Object.keys(users).filter(function (uid) { return list.indexOf(users[uid].email.toLowerCase()) >= 0; });
+}
 
-    trainings.forEach(function (t) {
-      var o = old[t.key], pos = position_(t, me);
-      // seen: ваше имя уже было в списке. Если оно зачёркнуто или стёрто, это отмена, заново не пишем.
-      var seen = listed_(t, me) || !!(o && o.seen);
-      if (props.getProperty('FEATURE_AUTO_REGISTER') === 'true') {
-        var done = autoRegister_(t, me, pos, seen);
-        if (done) {
-          msgs.push(t.key + ': ' + done);
-          pos = position_(t, me);
-          seen = true;
-          if (o) o.main = true; // чтобы не сообщить об этом же второй раз
-        }
-      }
-      var s = stats_(t), free = t.capacity - s.taken;
-      if (!first) describeChanges_(t, o, pos, free, s.waiting, msgs);
-      state[t.key] = { free: free, main: !!(pos && pos.list === 'main'), seen: seen,
-        cancelled: t.cancelled, notes: hash_(t.notes.join('\n')) };
-    });
-    // Дата пропала с листа (например, испортили заголовок): помним её, пока не пройдёт.
-    Object.keys(old).forEach(function (k) {
-      if (!state[k] && time_(k, '23:59') > Date.now()) state[k] = old[k];
-    });
-
-    props.setProperty('STATE', JSON.stringify(state));
-    trainings.forEach(function (t) { trackQueue_(t); });
-    props.getKeys().forEach(function (k) {
-      if (k.indexOf('WAIT_') === 0 && time_(k.slice(5), '23:59') < Date.now()) props.deleteProperty(k);
-    });
-    try {
-      updateLog_(trainings, props, first);
-    } catch (err) {
-      console.error(err); // сбой лога не должен мешать письмам
-    }
-    news = collectNews_(trainings, props);
-    if (msgs.length) {
-      MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'Тренировки: ' + msgs[0].split('\n')[0].slice(0, 90),
-        msgs.join('\n\n') + '\n\nhttps://docs.google.com/spreadsheets/d/' + spreadsheetId_());
-    }
-  } finally {
-    lock.releaseLock();
-  }
-  sendNews_(news); // после блокировки: много писем не должны задерживать чью-то запись
+// Участник, на которого записывает автозапись: владелец скрипта
+function adminUid_() {
+  var users = fsList_('members'), mail = Session.getEffectiveUser().getEmail().toLowerCase();
+  return Object.keys(users).filter(function (uid) { return users[uid].email.toLowerCase() === mail; })[0] || '';
 }
 
 // Короткий отпечаток текста: одно свойство скрипта вмещает не больше 9 КБ.
@@ -871,32 +795,23 @@ function hash_(s) {
   return s ? s.length + ':' + h : '';
 }
 
+// Об отмене, времени и объявлениях админ и так получает общее сообщение, если записан
 function describeChanges_(t, o, pos, free, waiting, msgs) {
-  var notes = t.notes.join('\n'), inMain = !!(pos && pos.list === 'main');
-  if (!o) {
-    msgs.push(t.key + ': открыта запись, свободно ' + free + ' из ' + t.capacity + (notes ? '\n' + notes : ''));
-    return;
-  }
-  if (t.cancelled) { if (!o.cancelled) msgs.push(t.key + ': тренировка отменена'); return; }
-  if (inMain && !o.main && o.seen) msgs.push(t.key + ': вы в основном составе');
-  if (!inMain && free > o.free) {
+  if (!o || t.cancelled) return;
+  if (!(pos && pos.list === 'main') && free > o.free) {
     msgs.push(t.key + ': освободилось место, свободно ' + free + (waiting ? ', в очереди ' + waiting : ''));
   }
-  if (notes && hash_(notes) !== o.notes) msgs.push(t.key + ': новое объявление\n' + notes);
 }
 
-/* ---------- Лог изменений, только админ ---------- */
-
 // Прошлый список каждой тренировки хранится в свойстве LIST_<дата>, пока она не закончится.
-function updateLog_(trainings, props, first) {
-  var now = new Date(Date.now()), rows = [], save = {};
+function updateLog_(trainings, props) {
+  var first = false, now = new Date(Date.now()), rows = [], save = {};
   trainings.forEach(function (t) {
     var key = 'LIST_' + t.key, raw = props.getProperty(key), old = raw && JSON.parse(raw);
     var snap = {
       end: t.end, cancelled: t.cancelled, notes: t.notes.join('\n').slice(0, 1000),
-      // у отменённой тренировки список не читается, поэтому помним прежний
-      active: t.cancelled ? (old ? old.active : []) : active_(t).map(clip_),
-      struck: t.cancelled ? (old ? old.struck : []) : t.names.filter(function (n, i) { return n && t.struck[i]; }).map(clip_)
+      active: active_(t).map(clip_),
+      struck: t.names.filter(function (n, i) { return n && t.struck[i]; }).map(clip_)
     };
     logEvents_(old, snap, first).forEach(function (e) {
       rows.push([now, text_(t.key), text_(e[0]), text_(e[1]), text_(count_(t))]);
@@ -956,7 +871,7 @@ function text_(s) { return s ? "'" + s : ''; }
 
 function logBook_(props) {
   var id = props.getProperty('LOG_SPREADSHEET_ID');
-  if (id && id === spreadsheetId_()) throw new Error('LOG_SPREADSHEET_ID не должен указывать на общую таблицу');
+  if (id && id === prop_('ORIGINAL_SHEET_ID')) throw new Error('LOG_SPREADSHEET_ID не должен указывать на общую таблицу');
   if (id) return SpreadsheetApp.openById(id);
   var book = SpreadsheetApp.create('Тренировки: лог изменений');
   book.setSpreadsheetTimeZone(TZ);
@@ -976,46 +891,21 @@ function adminNames_(props) {
     .map(function (s) { return s.trim(); }).filter(String);
 }
 
-/**
- * Дописывает ваше имя в строку сразу после последней занятой, как это делают все.
- * Поэтому очередь не обходит: место определяется порядком строк. Чужие ячейки
- * и зачёркнутые записи не трогает.
- */
+// Записывает админа в конец списка, как это сделал бы он сам: место определяет время сервера.
 function autoRegister_(t, me, pos, seen) {
   if (!me.length || t.cancelled || pos || seen) return null;
   if (t.start - Date.now() < AUTO_CUTOFF_HOURS * 3600000) return null;
-  if (appendNames_(t, [me[0]])) return null;
+  var uid = adminUid_(), key = norm_(me[0]), path = 'e.`' + key + '`', e = {};
+  e[key] = { name: me[0], uid: uid, off: false };
+  var w = fsUpdate_('lists/' + t.id, { e: e, k: key });
+  w.updateMask.fieldPaths = [path, 'k'];
+  w.updateTransforms = [{ fieldPath: path + '.at', setToServerValue: 'REQUEST_TIME' }];
+  fsCommit_([w]);
+  var at = active_(t).length;
+  t.names.splice(at, 0, me[0]);
+  t.struck.splice(at, 0, false);
+  if (uid) t.owners[key] = uid;
   var p = position_(t, me);
   return p.list === 'main' ? 'автозапись: вы в основном составе, место ' + p.place
     : 'автозапись: вы в очереди, номер ' + p.place;
-}
-
-/* ---------- Запись в общую таблицу ---------- */
-
-// Высота по struck: у отменённой тренировки names пуст
-function column_(t) {
-  var sheet = SpreadsheetApp.openById(spreadsheetId_()).getSheets()
-    .filter(function (s) { return s.getSheetId() === t.sheetId; })[0];
-  return sheet.getRange(t.firstRow, t.col, t.struck.length, 1);
-}
-
-// Перечитываем прямо перед записью: люди правят таблицу и руками.
-function unchanged_(range, t) {
-  return range.getDisplayValues().map(function (r) { return r[0].trim(); }).join('\n') === t.names.join('\n');
-}
-
-// Дописывает имена подряд после последней занятой строки. Возвращает '' или код ошибки.
-function appendNames_(t, names) {
-  var to = 0;
-  t.names.forEach(function (n, i) { if (n) to = i + 1; });
-  if (to + names.length > t.names.length) return 'full'; // строки в таблице закончились
-  var range = column_(t);
-  if (!unchanged_(range, t)) return 'busy';
-  names.forEach(function (n, i) {
-    range.getCell(to + i + 1, 1).setValue(n).setFontLine('none');
-    t.names[to + i] = n;
-    t.struck[to + i] = false;
-  });
-  SpreadsheetApp.flush();
-  return '';
 }

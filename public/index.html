@@ -137,6 +137,18 @@ main{max-width:1560px}
 }
 /* поверх страницы, чтобы карточки не прыгали, когда строка появляется и исчезает */
 #fresh{position:fixed;z-index:1;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:12px;width:max-content;max-width:calc(100vw - 32px);box-sizing:border-box;padding:10px 16px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);box-shadow:0 4px 16px rgb(0 0 0/.35)}
+#bell{position:relative}
+#unread{position:absolute;top:-6px;right:-6px;min-width:20px;padding:0 5px;border-radius:10px;background:var(--bad);color:var(--card);font-size:13px;line-height:20px;text-align:center}
+.msgs{list-style:none;margin:14px 0 0;padding:0}
+.msgs li{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere;white-space:pre-line}
+.msgs li.new{border-left:4px solid var(--main);padding-left:12px}
+.msgs b,.msgs small{display:block}
+#news{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;margin-bottom:16px;text-align:left;background:var(--note);border-color:var(--note);color:var(--noteink)}
+.names .x1{flex:none;min-height:32px;min-width:32px;margin:0 0 0 auto;padding:0;font-size:14px}
+.names.adm{columns:1}
+textarea{font:inherit;width:100%;min-height:80px;padding:10px 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);resize:vertical}
+.edit label:not(.tick){margin:12px 0 4px;font-size:15px}
+#apart{margin:0 0 16px;font-size:15px}
 #fresh[hidden]{display:none}
 </style>
 </head>
@@ -150,24 +162,23 @@ main{max-width:1560px}
 <button type="button" data-lang="en" lang="en" aria-label="English">EN</button>
 </div>
 <div class="tools">
+<button type="button" id="bell" class="prof" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9M10 20a2.2 2.2 0 0 0 4 0"/></svg><b id="unread" hidden></b></button>
 <button type="button" id="month" class="prof" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 <button type="button" id="profile" class="prof" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg><span data-t="profile">Профиль</span></button>
 </div>
 </header>
 <p id="status" class="sr" role="status"></p>
 <div id="fresh" hidden></div>
+<button type="button" id="news" hidden></button>
+<p id="apart" class="sub" hidden></p>
 <div id="list"><p class="sub" data-t="loading">Загружаю…</p></div>
 <div id="account"></div>
-<form class="card" id="form">
-<label for="name" data-t="myName">Моё имя</label>
-<div class="f"><input id="name" autocomplete="name" maxlength="80"><button data-t="check">Проверить</button></div>
-<small data-t="nameHint">Напишите так же, как в таблице. Имя сохранится на этом устройстве.</small>
-</form>
 </main>
 <script>
-// Сюда вставить адрес веб-приложения Apps Script (заканчивается на /exec)
+// Данные сайт читает и пишет в Firestore сам, права - в firestore.rules. Скрипт Google (адрес /exec)
+// читает людей из таблицы (или пишет их туда), считает места для невошедших и рассылает сообщения.
 const API_URL = 'https://script.google.com/macros/s/AKfycbzUGqzk1YdqOkueZMW_Z_0VFHJaLQ5xeiv-urNPxykOd0W0c9khDaNFu2ivulxBgUuO/exec';
-// Настройки веб-приложения Firebase: { apiKey, authDomain, projectId, appId }. Они не секретны. null = вход выключен
+// Настройки веб-приложения Firebase: { apiKey, authDomain, projectId, appId }. Они не секретны
 const FIREBASE = {
   apiKey: 'AIzaSyDjTsmyQwxkMWB7Q44bxAheqkIJBa2Klwg',
   authDomain: 'werun-prants-team.firebaseapp.com',
@@ -176,13 +187,7 @@ const FIREBASE = {
 };
 const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/13.5.1/';
 const TZ = 'Europe/Tallinn';
-const list = document.getElementById('list'), input = document.getElementById('name');
-try { input.value = localStorage.getItem('name') || ''; } catch (e) {}
-
-// ID таблицы не хранится в коде: он приходит в личной ссылке, адрес-страницы#s=ID, и запоминается на устройстве
-let sheetId = (location.hash.match(/^#s=([\w-]{20,})$/) || [])[1] || '';
-try { if (sheetId) localStorage.setItem('sheet', sheetId); else sheetId = localStorage.getItem('sheet') || ''; } catch (e) {}
-const SHEET_URL = sheetId && 'https://docs.google.com/spreadsheets/d/' + sheetId + '/edit';
+const list = document.getElementById('list');
 
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
 const fmt = (ms, o) => new Intl.DateTimeFormat(L.locale, { timeZone: TZ, ...o }).format(ms);
@@ -191,10 +196,14 @@ const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 
 const TEXT = {
   et: {
     locale: 'et',
+    toSheet: 'Ava tabel ja registreeru', openSheet: 'Ava tabel', viaSheet: 'Registreerimine käib praegu tabelis. Uued nimed ilmuvad siia umbes 5 minutiga.', cantCome: 'Ei saa tulla? Tõmba oma nimi tabelis maha, ära kustuta seda.',
+    name: 'Nimetus', notes: 'Teade osalejatele', addAnyone: 'Lisa inimene (administraator)', byOther: 'Lisatud tabelis või teise inimese poolt. Tühista seal, kus registreeriti, või küsi administraatorilt.', apart: 'Siin tehtud registreeringud ei ole veel tabelis näha. Siin on näha kõik: nii tabelist kui ka siit.', apartAdmin: 'Tabelis see ei muutu.',
+    messages: 'Teated', noMessages: 'Teateid veel ei ole.', newMessages: n => 'Uusi teateid: ' + n, mailsHint: 'Kõik teated tulevad siia rakendusse, kellukese alla. Lisaks saab need e-postile:',
+    msg: { up: 'Oled põhinimekirjas', off_: 'Treening jääb ära', on_: 'Treening siiski toimub', time: 'Uus kellaaeg', fresh: 'Uus kuupäev', note: 'Teade', admin: 'Administraatorile' },
     edit: 'Muuda', close: 'Sulge', editHint: 'Kõik jäävad nimekirja ja saavad e-kirja. Pärast salvestamist on näha, kellel aadressi ei ole.', sureOff: n => 'Kas jätta treening ära? Kirjas on inimesi: ' + n + '.',
     refreshing: 'Uuendan…', oldData: d => 'Uuendamine ei õnnestunud. Andmed seisuga ' + d + '.',
     toCalendar: 'Saada kalendri jaoks e-kiri', sending: 'Saadan…', mailSent: m => 'Kiri saadeti aadressile ' + m + '. Ava kiri ja lisa treening kalendrisse.',
-    noTraining: 'Trenni ei toimu', offText: 'Tekst tabelis',
+    noTraining: 'Trenni ei toimu', offText: 'Tekst osalejatele',
     mails: 'Kirjad', notify: 'Sain ootelistist koha', news: 'Uued kuupäevad ja teated', mailAlways: 'Ärajäämisest ja uuest kellaajast kirjutame kõigile registreerunutele.', allMail: 'Salvestatud. Kõik kirjas olijad saavad e-kirja 5–10 minuti pärast.', noMail: n => 'Salvestatud. E-kiri läheb välja 5–10 minuti pärast, aga nende aadressi ei ole, teavita neid ise: ' + n + '.',
     gone: 'Loobusid', icon: 'Minu ikoon', useInitials: 'Initsiaalid', usePhoto: 'Google’i foto', iconHint: 'Seda näevad ainult sisselogitud osalejad.',
     whoGoes: 'Kes on kirjas',
@@ -204,31 +213,30 @@ const TEXT = {
     saving: 'Salvestan…', done: 'Salvestatud', retry: 'Proovi uuesti',
     signInHint: 'Registreerumiseks logi sisse Google’i kontoga.', signIn: 'Logi sisse Google’iga', signOut: 'Logi välja',
     signInFailed: 'Sisselogimine ei õnnestunud. Kui avasid lehe vestlusrakenduses, ava see Safaris või Chrome’is.',
-    joinTitle: 'Esimene kord siin', joinName: 'Sinu nimi, nagu see tabelisse läheb', code: 'Grupi kood', invited: 'Sul on kutse, koodi pole vaja.', join: 'Jätka',
+    joinTitle: 'Esimene kord siin', joinName: 'Sinu nimi, nagu teised seda näevad', join: 'Jätka',
     going: n => n > 1 ? 'Registreeri: ' + n : 'Registreeri', cancelOne: 'Tühista', sureCancel: n => 'Kas tühistada registreering: ' + n + '?',
-    pMain: 'põhinimekirjas', pWait: n => 'ootelistis, koht ' + n, wouldMain: 'saab koha', wouldWait: n => 'läheb ootelisti, koht ' + n, byHand: 'Lisatud otse tabelis, tühista seal.',
+    pMain: 'põhinimekirjas', pWait: n => 'ootelistis, koht ' + n, wouldMain: 'saab koha', wouldWait: n => 'läheb ootelisti, koht ' + n,
     people: 'Minu inimesed', peopleHint: 'Lisa pereliikmed või kaaslased, keda soovid registreerida.', newPerson: 'Lisa nimi', add: 'Lisa', remove: 'Eemalda', rename: 'Salvesta',
-    invite: 'Kopeeri kutse link', copied: 'Link kopeeritud', inviteHint: 'Lingi saaja saab liituda ilma koodita. Jaga seda ainult oma grupi inimestega.',
-    errors: { mail_limit: 'Praegu rohkem kirju saata ei saa. Proovi homme uuesti.', no_email: 'Sinu Google’i kontol pole kinnitatud e-posti aadressi.', bad_text: 'Kirjuta tekst, kuni 60 märki.', not_admin: 'Seda saab teha ainult administraator.', no_sample: 'Tabelis pole sobivat näidisveergu.', bad_date: n => 'Kontrolli kuupäeva ja kellaaega' + (n ? ': ' + n : '') + '.', date_exists: n => 'See kuupäev on juba olemas: ' + n + '.', too_many_changes: 'Selle treeningu jaoks on liiga palju muudatusi. Kirjuta korraldajale.', auth: 'Logi uuesti sisse.', bad_code: 'Kood või kutse ei sobi.', bad_name: 'Nimes võivad olla ainult tähed, tühikud, punkt ja sidekriips.', too_many_tries: 'Liiga palju katseid. Proovi tunni aja pärast uuesti.',
-      name_taken: n => 'Nimi „' + n + '“ on juba nimekirjas. Täpsusta nime, näiteks lisa perekonnanime algustäht.', too_many: 'Ühe konto kohta saab olla kuni 6 inimest.', busy: 'Tabelit muudeti samal ajal. Proovi uuesti.',
-      full: 'Tabelis pole enam vabu ridu.', closed: 'Sellele treeningule ei saa enam registreeruda ega registreeringut muuta.', signup_off: 'Lehe kaudu registreerumine on välja lülitatud.', not_yours: 'Selle nime saab tühistada ainult tabelis.', error: 'Midagi läks valesti. Proovi uuesti.' }, heading: 'Pühapäevased treeningud', loading: 'Laadin…',
-    myName: 'Minu nimi', check: 'Kontrolli',
-    nameHint: 'Kirjuta nimi täpselt nii, nagu see on tabelis. Nimi salvestatakse sellesse seadmesse.',
-    training: 'Treening', cancelled: 'Treening jääb ära',
+    errors: { offline: 'Ühendust ei ole. Kontrolli internetti ja proovi uuesti.', mail_limit: 'Praegu rohkem kirju saata ei saa. Proovi homme uuesti.', no_email: 'Sinu Google’i kontol pole kinnitatud e-posti aadressi.', bad_text: 'Kirjuta tekst, kuni 60 märki.', bad_date: n => 'Kontrolli kuupäeva ja kellaaega' + (n ? ': ' + n : '') + '.', date_exists: n => 'See kuupäev on juba olemas: ' + n + '.', auth: 'Logi uuesti sisse.', bad_name: 'Nimes võivad olla ainult tähed, tühikud, punkt ja sidekriips.',
+      name_taken: n => 'Nimi „' + n + '“ on juba nimekirjas. Täpsusta nime, näiteks lisa perekonnanime algustäht.', too_many: 'Ühe konto kohta saab olla kuni 6 inimest.',
+      closed: 'Sellele treeningule ei saa enam registreeruda ega registreeringut muuta.', not_yours: 'Selle registreeringu saab tühistada see, kes selle tegi, või administraator.', error: 'Midagi läks valesti. Proovi uuesti.' }, heading: 'Pühapäevased treeningud', loading: 'Laadin…',
+    myName: 'Minu nimi',
+    cancelled: 'Treening jääb ära',
     free: (n, all) => 'Vabu kohti: ' + n + ' (kokku ' + all + ')', full: 'Vabu kohti pole', waiting: n => ', ootelistis ' + n,
-    notListed: 'Sind ei ole nimekirjas', inMain: 'Oled põhinimekirjas', inWait: n => 'Oled ootelistis, koht ' + n,
-    signUp: 'Registreeru tabelis', noSheet: 'Registreerumiseks ava tabel või see leht grupivestluses jagatud lingi kaudu.',
-    cantCome: 'Ei saa tulla? Kriipsuta oma nimi tabelis läbi, ära kustuta seda.',
-    demo: 'Demo näidisandmetega. Tabel pole veel ühendatud.', demoNote: 'Näidisteade: võta kaasa soe pusa ja vahetusjalanõud.',
-    empty: 'Uusi kuupäevi veel pole', emptyHint: 'Need ilmuvad siia kohe, kui need tabelisse lisatakse.',
-    error: 'Andmeid ei õnnestunud laadida. Kontrolli internetiühendust ja värskenda lehte', orOpen: ' või ava ', sheet: 'tabel'
+    notListed: 'Sind ei ole nimekirjas',
+    empty: 'Uusi kuupäevi veel pole', emptyHint: 'Need ilmuvad siia kohe, kui administraator need lisab.',
+    error: 'Andmeid ei õnnestunud laadida. Kontrolli internetiühendust ja värskenda lehte'
   },
   ru: {
     locale: 'ru',
+    toSheet: 'Записаться в таблице', openSheet: 'Открыть таблицу', viaSheet: 'Запись пока идёт в таблице. Новые имена появятся здесь примерно через 5 минут.', cantCome: 'Не сможете прийти? Зачеркните своё имя в таблице, не удаляйте его.',
+    name: 'Название', notes: 'Объявление для участников', addAnyone: 'Записать человека (админ)', byOther: 'Запись сделана в таблице или другим человеком. Отмените её там же или попросите админа.', apart: 'Записи, сделанные здесь, в таблице пока не видны. Здесь видны все: и из таблицы, и с сайта.', apartAdmin: 'В таблице это не изменится.',
+    messages: 'Сообщения', noMessages: 'Сообщений пока нет.', newMessages: n => 'Новых сообщений: ' + n, mailsHint: 'Все сообщения приходят сюда, в приложение, под колокольчик. Дополнительно на почту:',
+    msg: { up: 'Вы в основном составе', off_: 'Тренировка отменена', on_: 'Тренировка всё-таки будет', time: 'Новое время', fresh: 'Новая дата', note: 'Объявление', admin: 'Для админа' },
     edit: 'Изменить', close: 'Закрыть', editHint: 'Все останутся в списке и получат письмо. После сохранения покажу, у кого нет адреса.', sureOff: n => 'Отменить тренировку? Записано людей: ' + n + '.',
     refreshing: 'Обновляю…', oldData: d => 'Не удалось обновить. Данные на ' + d + '.',
     toCalendar: 'Прислать в календарь', sending: 'Отправляю…', mailSent: m => 'Письмо отправлено на ' + m + '. Откройте письмо и добавьте тренировку в календарь.',
-    noTraining: 'Тренировки не будет', offText: 'Текст в таблице',
+    noTraining: 'Тренировки не будет', offText: 'Текст для участников',
     mails: 'Письма', notify: 'Мне досталось место из очереди', news: 'Новые даты и объявления', mailAlways: 'Об отмене и новом времени пишем всем записанным.', allMail: 'Сохранено. Все из списка получат письмо через 5–10 минут.', noMail: n => 'Сохранено. Письма уйдут через 5–10 минут, но у этих людей нет адреса, предупредите их сами: ' + n + '.',
     gone: 'Отменили', icon: 'Мой значок', useInitials: 'Инициалы', usePhoto: 'Фото Google', iconHint: 'Его видят только вошедшие участники.',
     whoGoes: 'Кто записан',
@@ -238,32 +246,31 @@ const TEXT = {
     saving: 'Сохраняю…', done: 'Сохранено', retry: 'Повторить',
     signInHint: 'Чтобы записаться, войдите через Google.', signIn: 'Войти через Google', signOut: 'Выйти',
     signInFailed: 'Не удалось войти. Если вы открыли страницу внутри мессенджера, откройте её в Safari или Chrome.',
-    joinTitle: 'Вы здесь впервые', joinName: 'Ваше имя, как оно будет в таблице', code: 'Код группы', invited: 'У вас есть приглашение, код не нужен.', join: 'Продолжить',
+    joinTitle: 'Вы здесь впервые', joinName: 'Ваше имя, как его увидят другие', join: 'Продолжить',
     going: n => n > 1 ? 'Записать: ' + n : 'Записать', cancelOne: 'Отменить', sureCancel: n => 'Отменить запись: ' + n + '?',
-    pMain: 'в основном составе', pWait: n => 'в очереди, номер ' + n, wouldMain: 'место есть', wouldWait: n => 'попадёт в очередь, номер ' + n, byHand: 'Запись сделана в таблице, отмените её там.',
+    pMain: 'в основном составе', pWait: n => 'в очереди, номер ' + n, wouldMain: 'место есть', wouldWait: n => 'попадёт в очередь, номер ' + n,
     people: 'Мои люди', peopleHint: 'Добавьте родных или друзей, которых хотите записывать.', newPerson: 'Добавить имя', add: 'Добавить', remove: 'Убрать', rename: 'Сохранить',
-    invite: 'Скопировать приглашение', copied: 'Ссылка скопирована', inviteHint: 'По этой ссылке можно войти без кода. Отправляйте её только своим.',
-    errors: { mail_limit: 'Сейчас больше писем отправить нельзя. Попробуйте завтра.', no_email: 'У вашего аккаунта Google нет подтверждённой почты.', bad_text: 'Напишите текст, до 60 знаков.', not_admin: 'Это может делать только админ.', no_sample: 'В таблице нет подходящей колонки-образца.', bad_date: n => 'Проверьте дату и время' + (n ? ': ' + n : '') + '.', date_exists: n => 'Такая дата уже есть: ' + n + '.', too_many_changes: 'Слишком много изменений для этой тренировки. Напишите организатору.', auth: 'Войдите ещё раз.', bad_code: 'Код или приглашение не подходит.', bad_name: 'В имени могут быть только буквы, пробелы, точка и дефис.', too_many_tries: 'Слишком много попыток. Попробуйте через час.',
-      name_taken: n => 'Имя «' + n + '» уже есть в списке. Уточните его, например добавьте первую букву фамилии.', too_many: 'На один аккаунт можно записать до 6 человек.', busy: 'Таблицу меняли в этот же момент. Попробуйте ещё раз.',
-      full: 'В таблице закончились строки.', closed: 'На эту тренировку уже нельзя записаться или изменить запись.', signup_off: 'Запись через страницу выключена.', not_yours: 'Это имя можно отменить только в таблице.', error: 'Что-то пошло не так. Попробуйте ещё раз.' }, heading: 'Воскресные тренировки', loading: 'Загружаю…',
-    myName: 'Моё имя', check: 'Проверить',
-    nameHint: 'Напишите так же, как в таблице. Имя сохранится на этом устройстве.',
-    training: 'Тренировка', cancelled: 'Тренировка отменена',
+    errors: { offline: 'Нет связи. Проверьте интернет и попробуйте ещё раз.', mail_limit: 'Сейчас больше писем отправить нельзя. Попробуйте завтра.', no_email: 'У вашего аккаунта Google нет подтверждённой почты.', bad_text: 'Напишите текст, до 60 знаков.', bad_date: n => 'Проверьте дату и время' + (n ? ': ' + n : '') + '.', date_exists: n => 'Такая дата уже есть: ' + n + '.', auth: 'Войдите ещё раз.', bad_name: 'В имени могут быть только буквы, пробелы, точка и дефис.',
+      name_taken: n => 'Имя «' + n + '» уже есть в списке. Уточните его, например добавьте первую букву фамилии.', too_many: 'На один аккаунт можно записать до 6 человек.',
+      closed: 'На эту тренировку уже нельзя записаться или изменить запись.', not_yours: 'Эту запись может отменить тот, кто её сделал, или админ.', error: 'Что-то пошло не так. Попробуйте ещё раз.' }, heading: 'Воскресные тренировки', loading: 'Загружаю…',
+    myName: 'Моё имя',
+    cancelled: 'Тренировка отменена',
     free: (n, all) => plural(n, 'Свободно ', 'Свободны ', 'Свободно ') + n + ' ' + plural(n, 'место', 'места', 'мест') + ' из ' + all,
     full: 'Мест нет', waiting: n => ', в очереди ' + n,
-    notListed: 'Вас нет в списке', inMain: 'Вы в основном составе', inWait: n => 'Вы в очереди, номер ' + n,
-    signUp: 'Записаться в таблице', noSheet: 'Чтобы записаться, откройте таблицу или эту страницу по ссылке из чата группы.',
-    cantCome: 'Не сможете прийти? Зачеркните своё имя в таблице, не удаляйте его.',
-    demo: 'Демо с примерными данными. Таблица ещё не подключена.', demoNote: 'Пример объявления: возьмите тёплую кофту и сменную обувь.',
-    empty: 'Новых дат пока нет', emptyHint: 'Они появятся здесь, как только их добавят в таблицу.',
-    error: 'Не удалось загрузить данные. Проверьте интернет и обновите страницу', orOpen: ' или откройте ', sheet: 'таблицу'
+    notListed: 'Вас нет в списке',
+    empty: 'Новых дат пока нет', emptyHint: 'Они появятся здесь, как только их добавит админ.',
+    error: 'Не удалось загрузить данные. Проверьте интернет и обновите страницу'
   },
   en: {
     locale: 'en-GB',
+    toSheet: 'Sign up in the sheet', openSheet: 'Open the sheet', viaSheet: 'Sign-up is in the sheet for now. New names appear here in about 5 minutes.', cantCome: 'Can\'t come? Strike through your name in the sheet, don\'t delete it.',
+    name: 'Title', notes: 'Announcement for members', addAnyone: 'Sign up a person (admin)', byOther: 'Signed up in the sheet or by someone else. Cancel it there or ask the admin.', apart: 'Sign-ups made here are not shown in the sheet yet. Everyone is shown here: from the sheet and from this page.', apartAdmin: 'This does not change the sheet.',
+    messages: 'Messages', noMessages: 'No messages yet.', newMessages: n => 'New messages: ' + n, mailsHint: 'All messages arrive here in the app, under the bell. Also by email:',
+    msg: { up: 'You are on the main list', off_: 'Training cancelled', on_: 'The training will take place after all', time: 'New time', fresh: 'New date', note: 'Announcement', admin: 'For the admin' },
     edit: 'Edit', close: 'Close', editHint: 'Everyone stays on the list and gets an email. After saving you will see who has no address.', sureOff: n => 'Cancel the training? People signed up: ' + n + '.',
     refreshing: 'Updating…', oldData: d => 'Could not update. Data as of ' + d + '.',
     toCalendar: 'Email me the calendar event', sending: 'Sending…', mailSent: m => 'The email was sent to ' + m + '. Open the email and add the training to your calendar.',
-    noTraining: 'No training', offText: 'Text in the sheet',
+    noTraining: 'No training', offText: 'Text for members',
     mails: 'Emails', notify: 'I got a place from the waiting list', news: 'New dates and announcements', mailAlways: 'Everyone signed up is told about a cancellation or a new time.', allMail: 'Saved. Everyone on the list gets an email in 5–10 minutes.', noMail: n => 'Saved. The emails go out in 5–10 minutes, but these people have no address, please tell them yourself: ' + n + '.',
     gone: 'Cancelled', icon: 'My icon', useInitials: 'Initials', usePhoto: 'Google photo', iconHint: 'Only signed-in members can see it.',
     whoGoes: 'Who is signed up',
@@ -273,24 +280,19 @@ const TEXT = {
     saving: 'Saving…', done: 'Saved', retry: 'Try again',
     signInHint: 'Sign in with Google to sign up for a training.', signIn: 'Sign in with Google', signOut: 'Sign out',
     signInFailed: 'Could not sign in. If you opened this page inside a chat app, open it in Safari or Chrome.',
-    joinTitle: 'Your first time here', joinName: 'Your name as it will appear in the sheet', code: 'Group code', invited: 'You have an invitation, no code needed.', join: 'Continue',
+    joinTitle: 'Your first time here', joinName: 'Your name as others will see it', join: 'Continue',
     going: n => n > 1 ? 'Sign up ' + n + ' people' : 'Sign up', cancelOne: 'Cancel', sureCancel: n => 'Cancel the sign-up for ' + n + '?',
-    pMain: 'on the main list', pWait: n => 'number ' + n + ' on the waiting list', wouldMain: 'gets a place', wouldWait: n => 'joins the waiting list as number ' + n, byHand: 'Added directly in the sheet, cancel it there.',
+    pMain: 'on the main list', pWait: n => 'number ' + n + ' on the waiting list', wouldMain: 'gets a place', wouldWait: n => 'joins the waiting list as number ' + n,
     people: 'My people', peopleHint: 'Add family or friends you want to sign up.', newPerson: 'Add a name', add: 'Add', remove: 'Remove', rename: 'Save',
-    invite: 'Copy invitation link', copied: 'Link copied', inviteHint: 'Anyone with this link can join without the code. Share it only with your group.',
-    errors: { mail_limit: 'No more emails can be sent right now. Try again tomorrow.', no_email: 'Your Google account has no verified email address.', bad_text: 'Enter a text of up to 60 characters.', not_admin: 'Only the admin can do this.', no_sample: 'The sheet has no suitable column to copy.', bad_date: n => 'Check the date and time' + (n ? ': ' + n : '') + '.', date_exists: n => 'This date already exists: ' + n + '.', too_many_changes: 'Too many changes for this training. Message the organiser.', auth: 'Please sign in again.', bad_code: 'The code or invitation is not valid.', bad_name: 'A name can contain only letters, spaces, full stops and hyphens.', too_many_tries: 'Too many attempts. Try again in an hour.',
-      name_taken: n => 'The name “' + n + '” is already on the list. Make it more specific, for example add a surname initial.', too_many: 'One account can sign up at most 6 people.', busy: 'The sheet was changed at the same moment. Try again.',
-      full: 'The sheet has run out of rows.', closed: 'You can no longer sign up for this training or change a sign-up.', signup_off: 'Sign-up through this page is turned off.', not_yours: 'This name can only be cancelled in the sheet.', error: 'Something went wrong. Try again.' }, heading: 'Sunday trainings', loading: 'Loading…',
-    myName: 'My name', check: 'Check',
-    nameHint: 'Write it exactly as in the sheet. Your name is saved on this device.',
-    training: 'Training', cancelled: 'Training cancelled',
+    errors: { offline: 'No connection. Check the internet and try again.', mail_limit: 'No more emails can be sent right now. Try again tomorrow.', no_email: 'Your Google account has no verified email address.', bad_text: 'Enter a text of up to 60 characters.', bad_date: n => 'Check the date and time' + (n ? ': ' + n : '') + '.', date_exists: n => 'This date already exists: ' + n + '.', auth: 'Please sign in again.', bad_name: 'A name can contain only letters, spaces, full stops and hyphens.',
+      name_taken: n => 'The name “' + n + '” is already on the list. Make it more specific, for example add a surname initial.', too_many: 'One account can sign up at most 6 people.',
+      closed: 'You can no longer sign up for this training or change a sign-up.', not_yours: 'Only the person who made this sign-up or the admin can cancel it.', error: 'Something went wrong. Try again.' }, heading: 'Sunday trainings', loading: 'Loading…',
+    myName: 'My name',
+    cancelled: 'Training cancelled',
     free: (n, all) => n + ' of ' + all + ' places free', full: 'No free places', waiting: n => ', ' + n + ' on the waiting list',
-    notListed: 'You are not on the list', inMain: 'You are on the main list', inWait: n => 'You are number ' + n + ' on the waiting list',
-    signUp: 'Sign up in the sheet', noSheet: 'To sign up, open the sheet or this page using the link from the group chat.',
-    cantCome: 'Can’t come? Strike through your name in the sheet, don’t delete it.',
-    demo: 'Demo with sample data. The sheet is not connected yet.', demoNote: 'Sample announcement: bring a warm sweater and a change of shoes.',
-    empty: 'No new dates yet', emptyHint: 'They will appear here as soon as they are added to the sheet.',
-    error: 'Could not load the data. Check your internet connection and refresh the page', orOpen: ' or open ', sheet: 'the sheet'
+    notListed: 'You are not on the list',
+    empty: 'No new dates yet', emptyHint: 'They will appear here as soon as the admin adds them.',
+    error: 'Could not load the data. Check your internet connection and refresh the page'
   }
 };
 
@@ -300,26 +302,17 @@ try { lang = localStorage.getItem('lang') || ''; } catch (e) {}
 if (!Object.hasOwn(TEXT, lang)) lang = (navigator.languages || []).map(l => l.slice(0, 2).toLowerCase()).find(l => Object.hasOwn(TEXT, l)) || 'en';
 let L = TEXT[lang];
 
-function demo() {
-  const d = new Date(); d.setUTCDate(d.getUTCDate() + (7 - d.getUTCDay())); d.setUTCHours(13, 30, 0, 0);
-  const s = +d, w = 7 * 864e5, len = 75 * 6e4;
-  return [
-    { key: 'demo1', start: s, end: s + len, title: '', capacity: 16, taken: 13, waiting: 0, notes: [L.demoNote], me: null },
-    { key: 'demo2', start: s + w, end: s + w + len, title: '', capacity: 16, taken: 16, waiting: 3, notes: [], me: null }
-  ];
-}
-
 // Админ меняет время или отменяет тренировку прямо на её карточке
 let told = null; // после сохранения: { key, names } - кого письмо не найдёт
-let edit = null; // { key, from, to, off, text }
+let edit = null; // { key, from, to, title, notes, off, text }
 function editor(c, t) {
-  if (!canSignUp() || !session.admin) return;
-  const hm = ms => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(ms), at = t.key + '/edit';
+  if (!member() || !session.admin) return;
+  const at = t.key + '/edit';
   if (!edit || edit.key !== t.key) {
     if (told && told.key === t.key) c.append(el('p', 'note', told.names.length ? L.noMail(told.names.join(', ')) : L.allMail));
     const r = el('div', 'row'), b = button(L.edit, () => {
-      const like = t.cancelled ? state.find(x => !x.cancelled) : t; // у отменённой времени нет, берём обычное
-      edit = { key: t.key, from: like ? hm(like.start) : '15:30', to: like ? hm(like.end) : '16:45', off: t.cancelled, text: t.reason || 'TRENNI EI TOIMU' };
+      const day = t.cancelled && t.end - t.start > 12 * 36e5; // перенесена из таблицы без времени
+      edit = { key: t.key, from: day ? '15:30' : clock(t.start), to: day ? '16:45' : clock(t.end), title: t.title, notes: t.notes.join('\n'), off: t.cancelled, text: t.reason || 'TRENNI EI TOIMU' };
       problem = null; told = null; render();
       const first = document.getElementById(t.cancelled ? 'edit-off' : 'edit-from'); if (first) first.focus();
     });
@@ -333,17 +326,21 @@ function editor(c, t) {
   };
   if (edit.off) { const n = field('text', 'text', L.offText); n.maxLength = 60; f.append(n); }
   else { const r = el('div', 'times'); r.append(field('time', 'from', L.from), el('span', '', '–'), field('time', 'to', L.to)); f.append(r); }
+  if (!edit.off) [['title', L.name, 'input', 80], ['notes', L.notes, 'textarea', 1000]].forEach(([key, text, tag, max]) => {
+    const l = el('label', '', text), n = el(tag); l.htmlFor = n.id = 'edit-' + key; n.maxLength = max; n.value = edit[key]; n.disabled = locked();
+    n.oninput = () => { edit[key] = n.value; }; f.append(l, n);
+  });
   const l = el('label', 'tick'), k = el('input'); k.type = 'checkbox'; k.id = 'edit-off'; k.checked = edit.off; k.disabled = locked();
   k.onchange = () => { edit.off = k.checked; render(); };
   l.append(k, L.noTraining); f.append(l);
   const save = el('button', 'p', busy === at ? L.saving : L.rename); save.disabled = locked();
   const r = el('div', 'row'); r.append(save, button(L.close, () => { edit = null; problem = null; render(); }));
-  f.append(el('small', '', L.editHint), r);
+  f.append(el('small', '', L.editHint + (session.site.write ? '' : ' ' + L.apartAdmin)), r);
   f.onsubmit = async e => {
     e.preventDefault();
     const people = t.taken + t.waiting;
     if (edit.off && !t.cancelled && people && !confirm(L.sureOff(people))) return;
-    if (await act(at, 'edit', edit.off ? { key: t.key, off: edit.text } : { key: t.key, from: edit.from, to: edit.to })) { told = people || session.noMail.length ? { key: t.key, names: session.noMail } : null; edit = null; render(); }
+    if (await act(at, 'edit', edit.off ? { t, off: edit.text } : { t, from: edit.from, to: edit.to, title: edit.title, notes: edit.notes })) { told = people ? { key: t.key, names: t.noMail } : null; edit = null; render(); }
   };
   c.append(f); showProblem(at, c);
 }
@@ -359,18 +356,13 @@ function card(t) {
   if (t.waiting) line += L.waiting(t.waiting);
   c.append(el('p', 'count', line));
   squares(c, t);
-  if (t.names && t.names.length + (t.gone || []).length) nameList(c, t);
+  if (t.names && ((session.admin && signupOn()) || t.names.length + t.gone.length)) nameList(c, t);
   t.notes.forEach(n => c.append(el('p', 'note', n)));
   if (member()) people(c, t);
-  else if (input.value.trim() && API_URL) c.append(el('p', 'me', !t.me ? L.notListed : t.me.list === 'main' ? L.inMain : L.inWait(t.me.place)));
   const r = el('div', 'row');
-  if (SHEET_URL && !canSignUp()) {
-    const sign = el('a', 'b p', L.signUp); sign.href = SHEET_URL; sign.target = '_blank'; sign.rel = 'noopener';
-    r.append(sign);
-  }
   if (member()) {
     const at = t.key + '/mail';
-    r.append(button(busy === at ? L.sending : L.toCalendar, async () => { if (await act(at, 'calendar', { key: t.key })) { mailed.add(t.key); render(); } }));
+    r.append(button(busy === at ? L.sending : L.toCalendar, async () => { if (await act(at, 'calendar', { t })) { mailed.add(t.key); render(); } }));
   }
   if (r.children.length) c.append(r);
   if (member()) {
@@ -378,28 +370,22 @@ function card(t) {
     showProblem(t.key + '/mail', c);
   }
   editor(c, t);
-  if (!SHEET_URL && !canSignUp() && !FIREBASE) c.append(el('small', '', L.noSheet));
-  if (!webSignup) c.append(el('small', '', L.cantCome));
   return c;
 }
 
 /* ---------- Вход, профиль, запись ---------- */
 
-let auth = null;             // модуль Firebase после загрузки
-let session = null;          // ответ сервера вошедшему: { member, profile, signup }
+let auth = null;             // вход Firebase после загрузки
+let F = null, db = null;     // модуль Firestore и сама база
+let session = null;          // вошедший: { member, admin, profile }
 const mailed = new Set();    // даты, для которых письмо с событием уже отправлено
 let signedIn = false, busy = '', authFailed = false; // busy = где идёт запрос
-let webSignup = false;       // включена ли запись через страницу
 let stale = false, failed = false, shownAt = 0; // данные ещё не подтверждены; обновить не вышло; от какого они времени
 let problem = null;          // { at: где показать, text: () => текст на текущем языке }
 const picked = {}, draft = {}; // отмеченные люди по датам и недописанный текст полей
-let ref = (location.hash.match(/^#ref=([a-f0-9]{32})$/) || [])[1] || '';
-try { if (ref) localStorage.setItem('ref', ref); else ref = localStorage.getItem('ref') || ''; } catch (e) {}
-
 const member = () => !!(session && session.member);
 // Показаны прошлые данные: менять запись можно только после ответа сервера
 const locked = () => !!busy || (stale && member());
-const canSignUp = () => member() && session.signup;
 const same = (a, b) => a.toLowerCase().replace(/ё/g, 'е') === b.toLowerCase().replace(/ё/g, 'е');
 
 function button(text, run, cls) {
@@ -431,35 +417,203 @@ function showProblem(at, box) {
   const p = el('p', 'err', problem.text()); p.setAttribute('role', 'alert'); box.append(p);
 }
 
-// Последний ответ хранится на устройстве, чтобы при следующем открытии список появился сразу.
+// Последние данные хранятся на устройстве, чтобы при следующем открытии список появился сразу.
 // uid '' = открытые данные без имён; данные участника стираются при выходе.
-function remember(uid, data) {
-  stale = failed = false; shownAt = Date.now();
-  try { localStorage.setItem('last', JSON.stringify({ uid, at: shownAt, data })); } catch (e) {}
+function remember(uid) {
+  try { localStorage.setItem('last', JSON.stringify({ uid, at: Date.now(), data: { ...session, trainings: state } })); } catch (e) {}
 }
 function forget() { try { localStorage.removeItem('last'); } catch (e) {} }
 function recall() {
   try {
     const x = JSON.parse(localStorage.getItem('last'));
-    if (!x || !API_URL || Date.now() - x.at > 7 * 864e5 || (x.uid && !FIREBASE)) return;
-    const now = x.data.trainings.filter(t => t.end > Date.now());
+    if (!x || Date.now() - x.at > 7 * 864e5) return;
+    const now = x.data.trainings.filter(t => t.end > Date.now() && t.id); // без id = сохранено прошлой версией
     if (!now.length) return;
-    x.data.trainings = state = now; webSignup = x.data.signup; stale = true; shownAt = x.at;
-    if (x.uid) { session = x.data; signedIn = true; who = x.uid; }
+    state = now; stale = true; shownAt = x.at;
+    if (x.uid) { session = { member: true, admin: x.data.admin, profile: x.data.profile, inbox: x.data.inbox || [], site: x.data.site || {} }; signedIn = true; who = x.uid; }
   } catch (e) { forget(); }
 }
 let who = ''; // чьи данные в session
 
+/* ---------- База: подписки. Изменения приходят сами, без обновления страницы ---------- */
+
+// undefined = ещё не пришло, null = такого документа нет
+// site: { signup, write, sheet } - флаги и ID таблицы от скрипта
+let days, lists = {}, me, faces, inbox, admin, site, subs = [], listSubs = {};
+const norm = s => s.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+const clock = ms => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(ms);
+// Время в Эстонии -> миллисекунды, с учётом летнего времени
+function moment(day, hm) {
+  const utc = Date.parse(day + 'T' + hm + ':00Z'), [h, m] = clock(utc).split(':'), [h0, m0] = hm.split(':');
+  const shift = ((h * 60 + +m) - (h0 * 60 + +m0) + 1440) % 1440;
+  return utc - shift * 6e4;
+}
+
+function trouble(e) { console.error(e); failed = true; stale = true; later(); }
+function watchDays() {
+  F.onSnapshot(F.query(F.collection(db, 'trainings'), F.where('end', '>', Date.now())), snap => {
+    days = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.start - b.start);
+    watchLists(); build();
+  }, trouble);
+}
+function watchUser(uid) {
+  const see = (path, set) => subs.push(F.onSnapshot(F.doc(db, ...path), { includeMetadataChanges: true }, d => {
+    if (!me && d.exists() && d.metadata.hasPendingWrites) return; // профиль создан здесь, но сервер его ещё не сохранил: имена он не отдаст
+    set(d.exists() ? d.data() : null); build();
+  }, trouble));
+  see(['members', uid], x => {
+    const first = !me; me = x;
+    if (!me || !first) return;
+    // Остальное можно читать, только когда есть профиль
+    see(['faces', 'all'], x => { faces = x || {}; });
+    see(['config', 'site'], x => { site = x || {}; });
+    see(['inbox', uid], x => { inbox = x ? x.items : []; });
+    F.getDoc(F.doc(db, 'config', 'admins')).then(() => true, () => false).then(yes => { admin = yes; build(); });
+    watchLists(); contact();
+  });
+}
+function watchLists() {
+  if (!me || !days) return;
+  days.forEach(d => {
+    if (listSubs[d.id]) return;
+    listSubs[d.id] = F.onSnapshot(F.doc(db, 'lists', d.id), x => { lists[d.id] = x.exists() ? x.data({ serverTimestamps: 'estimate' }).e : {}; build(); }, trouble);
+  });
+}
+function unwatch() {
+  subs.concat(Object.values(listSubs)).forEach(stop => stop());
+  subs = []; listSubs = {}; lists = {}; me = faces = inbox = admin = site = undefined;
+}
+// Почта и язык в профиле нужны для писем
+function contact() {
+  const u = auth.currentUser(), email = u && u.email || '';
+  if (me && (me.email !== email || me.lang !== lang)) F.updateDoc(F.doc(db, 'members', u.uid), { email, lang }).catch(console.error);
+}
+
+// Собирает из документов то, что рисует страница
+function build() {
+  if (!days) return;
+  if (signedIn && me === undefined) return;
+  if (me && (!faces || !inbox || !site || admin === undefined || days.some(d => !lists[d.id]))) return;
+  if (signedIn) session = me ? { member: true, admin, inbox, site, seen: me.seen,
+    profile: { name: me.name, people: me.people, max: 6, photo: !!faces[who], notify: me.notify, news: me.news } } : { member: false };
+  state = days.filter(d => d.end > Date.now()).map(view);
+  stale = failed = false; shownAt = Date.now();
+  if (me) remember(who); else if (signedIn) forget(); else remember('');
+  later();
+}
+function view(d) {
+  const t = { id: d.id, key: d.id.split('-').reverse().join('.'), start: d.start, end: d.end, title: d.title, capacity: d.capacity,
+    cancelled: !!d.off, reason: d.off, notes: d.notes ? [d.notes] : [], taken: d.taken, waiting: d.waiting };
+  if (!me) return t;
+  const time = x => x.at.seconds * 1e6 + Math.floor(x.at.nanoseconds / 1e3);
+  const all = Object.entries(lists[d.id]).map(([k, x]) => ({ k, ...x })).sort((a, b) => time(a) - time(b) || (a.k < b.k ? -1 : 1));
+  const on = all.filter(x => !x.off), own = [me.name, ...me.people].map(norm);
+  t.taken = Math.min(on.length, d.capacity); t.waiting = on.length - t.taken;
+  t.names = on.map(x => x.name); t.gone = all.filter(x => x.off).map(x => x.name); t.photos = {};
+  on.forEach((x, i) => { const f = faces[x.uid]; if (f && norm(f.name) === norm(x.name)) t.photos[i] = f.url; });
+  t.mine = on.map((x, i) => ({ name: x.name, own: x.uid === who, list: i < d.capacity ? 'main' : 'wait', place: i < d.capacity ? i + 1 : i + 1 - d.capacity, mine: own.includes(norm(x.name)) }))
+    .filter(x => x.mine || (x.own && !admin));
+  // кому письмо не дойдёт: перенесены из таблицы или записаны админом за других
+  if (admin) t.noMail = on.filter(x => !x.uid || (x.uid === who && !own.includes(norm(x.name)))).map(x => x.name);
+  return t;
+}
+// Обновление не должно закрывать клавиатуру или выбор времени: ждём, пока человек выйдет из поля
+let waiting = false;
+const typing = () => { const a = document.activeElement; return !!a && a.matches('input:not([type=checkbox]):not([type=radio]),select,textarea'); };
+function later() { if (typing() && !busy) { waiting = true; return; } waiting = false; render(); }
+addEventListener('focusout', () => setTimeout(() => { if (waiting) later(); }));
+
+/* ---------- База: действия. Проверки здесь ради понятного текста, защищают данные правила базы ---------- */
+
+const stop = (error, name) => { throw { error, name }; };
+function goodName(s) {
+  const n = String(s || '').replace(/\s+/g, ' ').trim();
+  if (n.length < 2 || n.length > 40 || !/^\p{L}[\p{L}\p{M} .'’-]+$/u.test(n)) stop('bad_name', n);
+  return n;
+}
+function goodText(s) {
+  const t = String(s || '').replace(/\s+/g, ' ').trim();
+  if (t.length > 60 || !/\p{L}{2}/u.test(t)) stop('bad_text');
+  return t;
+}
+const okTime = (from, to) => /^\d\d:\d\d$/.test(from) && /^\d\d:\d\d$/.test(to) && from < to;
+// Меняет одну запись в списке. Транзакция видит последние данные, поэтому двое не займут одно имя
+const change = (t, name, edit) => F.runTransaction(db, async tx => {
+  const k = norm(name), ref = F.doc(db, 'lists', t.id), day = await tx.get(F.doc(db, 'trainings', t.id)), list = await tx.get(ref);
+  if (!day.exists() || !list.exists() || day.data().off || day.data().start <= Date.now()) stop('closed');
+  const [path, value] = edit(k, list.data().e[k]);
+  tx.update(ref, 'k', k, new F.FieldPath('e', ...path), value);
+});
+
+const ACTIONS = {
+  async join(uid, { name }) {
+    await F.setDoc(F.doc(db, 'members', uid), { name: goodName(name), people: [], email: auth.currentUser().email || '', lang, notify: true, news: false, seen: Date.now(), joined: Date.now() });
+  },
+  async profile(uid, x) {
+    const all = [x.name, ...x.people].map(goodName), next = { name: all[0], people: all.slice(1) };
+    if (all.length > 6) stop('too_many');
+    all.forEach((n, i) => { if (all.findIndex(m => norm(m) === norm(n)) !== i) stop('name_taken', n); });
+    ['notify', 'news'].forEach(k => { if (typeof x[k] === 'boolean') next[k] = x[k]; });
+    await F.updateDoc(F.doc(db, 'members', uid), next);
+    const on = typeof x.photo === 'boolean' ? x.photo : !!faces[uid];
+    if (on !== !!faces[uid] || (on && faces[uid].name !== next.name)) {
+      await F.setDoc(F.doc(db, 'faces', 'all'), { [uid]: on ? { name: next.name, url: auth.currentUser().photoURL } : F.deleteField() }, { merge: true });
+    }
+  },
+  async signup(uid, { t, names }) {
+    for (const raw of names) {
+      const name = goodName(raw);
+      await change(t, name, (k, old) => { if (old && !old.off) stop('name_taken', name); return [[k], { name, uid, at: F.serverTimestamp(), off: false }]; });
+    }
+  },
+  async cancel(uid, { t, name }) {
+    await change(t, name, (k, old) => { if (!old || (old.uid !== uid && !admin)) stop('not_yours'); return [[k, 'off'], true]; });
+  },
+  async dates(uid, { rows }) {
+    const seen = new Set(), batch = F.writeBatch(db);
+    const list = rows.map(r => {
+      const shown = r.date.split('-').reverse().join('.');
+      if (!/^\d{4}-\d\d-\d\d$/.test(r.date) || !okTime(r.from, r.to)) stop('bad_date', shown);
+      if (seen.has(r.date) || days.some(d => d.id === r.date)) stop('date_exists', shown);
+      seen.add(r.date);
+      const start = moment(r.date, r.from);
+      if (start <= Date.now()) stop('bad_date', shown);
+      return [r.date, { start, end: moment(r.date, r.to), title: '', capacity: 16, off: r.off ? goodText(r.text) : '', notes: '', taken: 0, waiting: 0 }];
+    });
+    list.forEach(([id, d]) => { batch.set(F.doc(db, 'trainings', id), d); batch.set(F.doc(db, 'lists', id), { e: {}, k: '' }); });
+    await batch.commit();
+  },
+  async edit(uid, x) {
+    const next = {};
+    if ('off' in x) next.off = goodText(x.off);
+    else {
+      if (!okTime(x.from, x.to)) stop('bad_date');
+      Object.assign(next, { off: '', start: moment(x.t.id, x.from), end: moment(x.t.id, x.to), title: x.title.replace(/\s+/g, ' ').trim(), notes: x.notes.trim() });
+      if (next.start <= Date.now()) stop('bad_date', x.t.key);
+    }
+    await F.updateDoc(F.doc(db, 'trainings', x.t.id), next);
+  },
+  async calendar(uid, { t }) {
+    const data = await (await script('calendar', { id: t.id, lang })).json();
+    if (!data.ok) throw data;
+  }
+};
+// Без заголовка Content-Type: Apps Script не отвечает на предварительные CORS-запросы
+async function script(action, extra) {
+  const token = await auth.currentUser().getIdToken();
+  return fetch(API_URL, { method: 'POST', keepalive: true, body: JSON.stringify({ token, action, ...extra }) });
+}
 async function ask(action, extra) {
-  const user = auth.currentUser(), token = await user.getIdToken();
-  // Без заголовка Content-Type: Apps Script не отвечает на предварительные CORS-запросы
-  const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ token, action, lang, ...extra }) });
-  const data = await res.json();
-  const now = auth.currentUser();
-  if (!now || now.uid !== user.uid) throw { error: 'auth' }; // пока ждали ответ, вошёл другой или вышли
-  if (!data.ok) throw data;
-  session = data; state = data.trainings; webSignup = data.signup; who = user.uid;
-  if (data.member) remember(who, data); else { stale = failed = false; forget(); }
+  if (!navigator.onLine) stop('offline');
+  try { await ACTIONS[action](auth.currentUser().uid, extra); }
+  catch (e) {
+    if (e.error) throw e;
+    console.error(e);
+    stop(e.code === 'permission-denied' && (action === 'signup' || action === 'cancel') ? 'closed' : e.code === 'unavailable' ? 'offline' : 'error');
+  } finally {
+    // Будим скрипт: таблица, счётчики, письмо о месте. Не вышло - через 5 минут он проверит сам
+    if (['signup', 'cancel', 'dates', 'edit'].includes(action)) script('sync').catch(() => {});
+  }
 }
 
 async function act(at, action, extra) {
@@ -472,7 +626,7 @@ async function act(at, action, extra) {
     problem = { at, code: e.error, text: () => { const m = L.errors[e.error] || L.errors.error; return typeof m === 'function' ? m(e.name || '') : m; } };
   }
   busy = ''; render();
-  if (ok && action !== 'me') document.getElementById('status').textContent = L.done;
+  if (ok) document.getElementById('status').textContent = L.done;
   return ok;
 }
 
@@ -505,18 +659,27 @@ function squares(c, t) {
 // Кто записан; имена сервер отдаёт только вошедшим участникам
 const opened = new Set(); // раскрытые списки; карточки создаются заново, а список должен остаться открытым
 function nameList(card, t) {
-  const c = el('details'), sum = el('summary', '', L.whoGoes); sum.id = 'who-' + t.key;
+  const boss = session.admin && signupOn() && !t.cancelled, c = el('details'), sum = el('summary', '', L.whoGoes); sum.id = 'who-' + t.key;
   c.open = opened.has(t.key); c.ontoggle = () => { if (c.open) opened.add(t.key); else opened.delete(t.key); };
   c.append(sum); card.append(c);
   const own = new Set((t.mine || []).map(p => p.name));
   const part = (names, start, cls) => {
-    const ol = el('ol', 'names ' + (cls || ''));
-    names.forEach((n, i) => { const li = el('li', own.has(n) ? 'mine' : ''); li.append(el('span', '', cls === 'x' ? '' : start + i), n); ol.append(li); });
+    const ol = el('ol', 'names ' + (cls || '') + (boss ? ' adm' : ''));
+    names.forEach((n, i) => { const li = el('li', own.has(n) ? 'mine' : ''); li.append(el('span', '', cls === 'x' ? '' : start + i), n); ol.append(li);
+      if (!boss || cls === 'x') return;
+      const b = button('✕', () => { if (confirm(L.sureCancel(n))) act(t.key + '/names', 'cancel', { t, name: n }); }, 'x1');
+      b.setAttribute('aria-label', L.cancelOne + ': ' + n); li.append(b);
+    });
     c.append(ol);
   };
   part(t.names.slice(0, t.capacity), 1);
   if (t.names.length > t.capacity) { c.append(el('h4', '', L.queue)); part(t.names.slice(t.capacity), 1, 'w'); }
   if (t.gone && t.gone.length) { c.append(el('h4', '', L.gone)); part(t.gone, 1, 'x'); }
+  if (!boss) return;
+  const id = 'add-' + t.id, f = el('form'), d = field(id, L.addAnyone, 40), row = el('div', 'f'), b = el('button', '', L.add);
+  b.disabled = locked(); row.append(d.querySelector('input'), b); d.append(row); f.append(d);
+  f.onsubmit = async e => { e.preventDefault(); if (await act(t.key + '/names', 'signup', { t, names: [draft[id]] })) { draft[id] = ''; render(); } };
+  c.append(f); showProblem(t.key + '/names', c);
 }
 
 /* ---------- Новый месяц, только админ ---------- */
@@ -558,7 +721,7 @@ function adminCard() {
     const li = el('li');
     const input = (type, key, name) => {
       const n = el('input'); n.type = type; n.id = 'plan-' + key + i; n.value = row[key]; n.required = true; n.disabled = locked();
-      n.setAttribute('aria-label', name + ' ' + (i + 1)); n.onchange = () => { row[key] = n.value; };
+      n.setAttribute('aria-label', name + ' ' + (i + 1)); n.oninput = () => { row[key] = n.value; };
       if (type === 'date') { n.min = plan.month + '-01'; n.max = iso(new Date(Date.UTC(+plan.month.slice(0, 4), +plan.month.slice(5), 0))); }
       return n;
     };
@@ -578,7 +741,7 @@ function adminCard() {
   });
   add.disabled = locked() || plan.rows.length >= 15;
   const go = button(busy === 'admin' ? L.saving : exists ? L.addDates : L.createMonth, async () => {
-    if (await act('admin', 'dates', { month: plan.month, dates: plan.rows.map(r => r.off ? { date: r.date, off: r.text } : { date: r.date, from: r.from, to: r.to }) })) { plan = null; closeScreen(); }
+    if (await act('admin', 'dates', { rows: plan.rows })) { plan = null; closeScreen(); }
   }, 'p');
   go.disabled = locked() || !plan.rows.length;
   const r = el('div', 'row'); r.append(add); c.append(r); go.style.marginTop = '12px'; c.append(go);
@@ -587,24 +750,36 @@ function adminCard() {
 }
 
 // Свои люди внутри карточки тренировки: кто записан, кого можно записать
+// Флаг выключен: на сайте только видно, кто записан, а записываются и отменяют в таблице
+const signupOn = () => member() && session.site.signup === true;
 function people(c, t) {
   const ul = el('ul', 'who'), mine = t.mine || [];
   mine.forEach(p => {
     const li = el('li'), s = el('span', '', p.name);
-    s.append(el('span', '', (p.list === 'main' ? L.pMain : L.pWait(p.place)) + (p.own ? '' : '. ' + L.byHand)));
+    s.append(el('span', '', (p.list === 'main' ? L.pMain : L.pWait(p.place)) + (p.own || !signupOn() ? '' : '. ' + L.byOther)));
     li.append(s);
-    if (p.own && canSignUp()) {
-      const b = button(L.cancelOne, () => { if (confirm(L.sureCancel(p.name))) act(t.key, 'cancel', { key: t.key, name: p.name }); });
+    if (p.own && signupOn()) {
+      const b = button(L.cancelOne, () => { if (confirm(L.sureCancel(p.name))) act(t.key, 'cancel', { t, name: p.name }); });
       b.setAttribute('aria-label', L.cancelOne + ': ' + p.name); li.append(b);
     }
     ul.append(li);
   });
+  if (!signupOn()) {
+    c.append(mine.length ? ul : el('p', 'me', L.notListed));
+    if (session.site.sheet) {
+      const a = el('a', 'b' + (mine.length ? '' : ' p'), mine.length ? L.openSheet : L.toSheet), row = el('div', 'row');
+      a.href = 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(session.site.sheet) + '/edit'; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      row.append(a); c.append(row);
+    }
+    if (mine.length) c.append(el('small', '', L.cantCome));
+    return;
+  }
   const rest = [session.profile.name, ...session.profile.people].filter(n => !mine.some(p => same(p.name, n)));
-  if (canSignUp() && rest.length) {
+  if (member() && rest.length) {
     const set = picked[t.key] || (picked[t.key] = new Set(mine.length ? [] : [session.profile.name]));
     const chosen = () => rest.filter(n => set.has(n));
     const go = button('', async () => {
-      if (await act(t.key, 'signup', { key: t.key, names: chosen() })) { set.clear(); render(); }
+      if (await act(t.key, 'signup', { t, names: chosen() })) { set.clear(); render(); }
     }, 'p');
     const marks = [];
     const update = () => {
@@ -629,43 +804,67 @@ function people(c, t) {
   showProblem(t.key, c);
 }
 
-// Экраны открываются по адресам #profile и #month, поэтому работает и кнопка «Назад» телефона
+// Экраны открываются по адресам #profile, #month и #messages, поэтому работает и кнопка «Назад» телефона
 const inProfile = () => member() && location.hash === '#profile';
 const inMonth = () => !!(session && session.admin) && location.hash === '#month';
+const inMessages = () => member() && location.hash === '#messages';
 function signOutButton() { const b = button(L.signOut, () => auth.signOut()); b.disabled = !!busy; return b; }
 function backButton() { const b = button('← ' + L.back, closeScreen); b.id = 'back'; b.disabled = !!busy; return b; }
 function closeScreen() {
   history.replaceState(null, '', location.pathname); render(); scrollTo(0, 0);
 }
 
+// Сообщения внутри приложения: их пишет скрипт
+let newFrom = null; // граница новых: запоминаем при открытии, чтобы подсветка не пропала сразу
+const unread = () => member() ? (session.inbox || []).filter(m => m.at > (session.seen || 0)) : [];
+function messages(box) {
+  if (newFrom === null) {
+    newFrom = session.seen || 0;
+    if (unread().length && F) F.updateDoc(F.doc(db, 'members', who), { seen: Date.now() }).catch(console.error);
+  }
+  const c = el('section', 'card'), h = el('h2', '', L.messages), ul = el('ul', 'msgs'); h.style.marginTop = '18px';
+  session.inbox.forEach(m => {
+    const li = el('li', m.at > newFrom ? 'new' : '');
+    li.append(el('b', '', L.msg[m.type] || L.msg.admin));
+    if (m.start) li.append(fmt(m.start, { weekday: 'long', day: 'numeric', month: 'long' }) + (m.type === 'off_' || (m.type === 'fresh' && m.text) ? '' : ', ' + clock(m.start) + '–' + clock(m.end)));
+    if (m.text) li.append('\n' + m.text);
+    if (m.names.length) li.append('\n' + m.names.join(', '));
+    li.append(el('small', '', fmt(m.at, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))); ul.append(li);
+  });
+  c.append(backButton(), h, session.inbox.length ? ul : el('p', 'sub', L.noMessages)); box.append(c);
+}
+
 function account() {
   const box = document.getElementById('account'); box.replaceChildren();
   if (member()) list.after(box); else list.before(box); // пока человек не вошёл, вход стоит первым
-  list.hidden = inProfile() || inMonth();
+  const n = unread().length, bell = document.getElementById('bell'), dot = document.getElementById('unread'), news = document.getElementById('news');
+  if (!inMessages()) newFrom = null;
+  bell.hidden = !member() || inMessages(); dot.hidden = !n; dot.textContent = n;
+  bell.setAttribute('aria-label', L.messages + (n ? ': ' + n : '')); bell.title = L.messages;
+  news.hidden = !n || inMessages() || inProfile() || inMonth(); news.textContent = news.hidden ? '' : L.newMessages(n);
+  list.hidden = inProfile() || inMonth() || inMessages();
+  const apart = document.getElementById('apart'); apart.hidden = !member() || list.hidden || (signupOn() && session.site.write); apart.textContent = member() && !signupOn() ? L.viaSheet : L.apart;
   document.getElementById('profile').hidden = !member() || inProfile();
   const plus = document.getElementById('month'); plus.hidden = !(session && session.admin) || inMonth();
   plus.setAttribute('aria-label', L.newMonth); plus.title = L.newMonth;
-  document.getElementById('form').hidden = signedIn || webSignup || !state; // до ответа неизвестно, нужен ли вход
   if (authFailed) { box.append(el('p', 'card err', L.signInFailed)); return; }
-  if (!FIREBASE || !API_URL || !auth || (!signedIn && state && !webSignup)) return;
+  if (inMessages()) { messages(box); return; }
+  if (!auth) return;
   if (inMonth()) { box.append(adminCard()); return; }
   if (member() && !inProfile()) return;
   const c = el('section', 'card'); box.append(c);
   if (!signedIn) {
     c.append(el('p', 'sub', L.signInHint), el('br'), button(L.signIn, signIn, 'p'));
   } else if (!session) {
-    if (busy || !problem) c.append(el('p', 'sub', L.loading));
-    else { const r = el('div', 'row'); r.append(button(L.retry, load)); showProblem('account', c); c.append(r, signOutButton()); return; }
+    if (!failed) c.append(el('p', 'sub', L.loading));
+    else { const r = el('div', 'row'); r.append(button(L.retry, () => location.reload())); c.append(el('p', 'err', L.errors.offline), r, signOutButton()); return; }
   } else if (!member()) {
     if (draft.joinName == null) draft.joinName = (auth.currentUser().displayName || '').slice(0, 40); // имя из Google, можно исправить
     const f = el('form'); f.append(el('h3', '', L.joinTitle), field('joinName', L.joinName, 40));
-    if (session.needCode === false) { /* доступ открыт, код не нужен */ }
-    else if (ref) f.append(el('small', '', L.invited)); else f.append(field('joinCode', L.code, 40));
     const b = el('button', 'p', busy ? L.saving : L.join); b.disabled = locked(); b.style.marginTop = '16px'; f.append(b);
     f.onsubmit = async e => {
       e.preventDefault();
-      const ok = await act('account', 'join', { name: draft.joinName || '', code: draft.joinCode || '', ref });
-      if (!ok && ref) { ref = ''; try { localStorage.removeItem('ref'); } catch (e) {} render(); }
+      await act('account', 'join', { name: draft.joinName || '' });
     };
     c.append(f);
   } else {
@@ -680,7 +879,7 @@ function account() {
     c.append(backButton(), title);
     const f1 = el('form'), d1 = field('myName', L.myName, 40), row1 = el('div', 'f'); row1.append(d1.querySelector('input'));
     const b1 = el('button', '', L.rename); b1.disabled = locked(); row1.append(b1); d1.append(row1); f1.append(d1);
-    f1.onsubmit = async e => { e.preventDefault(); if (await save(draft.myName, p.people)) { draft.myName = session.profile.name; saved = true; render(); saved = false; } };
+    f1.onsubmit = async e => { e.preventDefault(); if (await save(draft.myName, p.people)) { delete draft.myName; saved = true; render(); saved = false; } };
     c.append(f1);
     if (saved) c.append(el('p', 'sub', L.done + ' ✓'));
     if (google) {
@@ -693,6 +892,7 @@ function account() {
       c.append(set, el('small', '', L.iconHint));
     }
     const mails = el('h3', '', L.mails); mails.style.marginTop = '26px'; c.append(mails);
+    c.append(el('small', '', L.mailsHint));
     [['notify', L.notify], ['news', L.news]].forEach(([key, text]) => {
       const l = el('label', 'tick'), i = el('input'); i.type = 'checkbox'; i.id = key; i.checked = p[key] !== false; i.disabled = locked();
       i.onchange = () => act('account', 'profile', { name: p.name, people: p.people, [key]: i.checked });
@@ -712,11 +912,6 @@ function account() {
       f2.onsubmit = async e => { e.preventDefault(); if (await save(p.name, [...p.people, draft.newPerson || ''])) { draft.newPerson = ''; render(); } };
       c.append(f2);
     }
-    const link = location.origin + location.pathname + '#ref=' + p.ref;
-    const copy = button(L.invite, async () => {
-      try { await navigator.clipboard.writeText(link); copy.textContent = L.copied; } catch (e) { prompt(L.invite, link); }
-    });
-    if (session.needCode !== false) { const r = el('div', 'row'); r.append(copy); c.append(r, el('small', '', L.inviteHint)); }
   }
   showProblem('account', c);
   if (signedIn) { const r = el('div', 'row'); r.append(button(L.signOut, () => { history.replaceState(null, '', location.pathname); auth.signOut(); })); r.lastChild.disabled = !!busy; c.append(r); }
@@ -731,32 +926,43 @@ async function signIn() {
   }
 }
 
-async function startAuth() {
-  const [app, fb] = await Promise.all([import(FIREBASE_SDK + 'firebase-app.js'), import(FIREBASE_SDK + 'firebase-auth.js')]);
-  const a = fb.getAuth(app.initializeApp(FIREBASE));
+async function start() {
+  const [app, fb, store] = await Promise.all(['app', 'auth', 'firestore'].map(m => import(FIREBASE_SDK + 'firebase-' + m + '.js')));
+  const firebase = app.initializeApp(FIREBASE), a = fb.getAuth(firebase);
+  F = store; db = F.getFirestore(firebase);
   auth = { signIn: () => fb.signInWithPopup(a, new fb.GoogleAuthProvider()), signOut: () => fb.signOut(a), currentUser: () => a.currentUser };
+  watchDays();
   fb.onAuthStateChanged(a, user => {
-    if (user && session && who === user.uid) { load(); return; } // тот же человек: прошлые данные уже на экране
-    if (!user && !signedIn) { render(); return; } // открытый список уже загружается
-    signedIn = !!user; problem = null; plan = null; edit = null; told = null;
-    if (session) { // вышел или сменил аккаунт: имена убираем сразу
-      session = null; who = ''; forget();
-      if (Array.isArray(state)) state = state.map(({ names, gone, photos, mine, ...open }) => open);
+    const same = user && session && who === user.uid; // тот же человек: прошлые данные уже на экране
+    unwatch();
+    if (!same) {
+      problem = null; plan = null; edit = null; told = null;
+      if (session) { // вышел или сменил аккаунт: имена убираем сразу
+        session = null; forget();
+        if (Array.isArray(state)) state = state.map(({ names, gone, photos, mine, noMail, ...open }) => open);
+      }
+      Object.keys(picked).forEach(k => delete picked[k]); Object.keys(draft).forEach(k => delete draft[k]);
     }
-    Object.keys(picked).forEach(k => delete picked[k]); Object.keys(draft).forEach(k => delete draft[k]);
-    render(); load();
+    signedIn = !!user; who = user ? user.uid : '';
+    if (user) watchUser(who); else build();
+    render();
   });
+  render();
 }
 
 // null = ещё грузится, 'error' = ошибка, иначе список тренировок
 let state = null;
 
 function render() {
-  const focused = document.activeElement && document.activeElement.id;
+  const active = document.activeElement, focused = active && active.id;
+  let caret = null; try { caret = active.selectionStart; } catch (e) {} // у полей времени и даты его нет
   draw();
   // Карточки создаются заново, поэтому возвращаем фокус в то же поле
   const n = focused && document.getElementById(focused);
-  if (n && n !== document.activeElement) n.focus({ preventScroll: true });
+  if (n && n !== document.activeElement) {
+    n.focus({ preventScroll: true });
+    if (caret !== null) try { n.setSelectionRange(caret, caret); } catch (e) {}
+  }
 }
 
 function freshness() {
@@ -764,7 +970,7 @@ function freshness() {
   box.hidden = !stale || !Array.isArray(state);
   if (box.hidden) return;
   if (!failed) { box.append(el('span', '', L.refreshing)); return; }
-  const b = el('button', '', L.retry); b.type = 'button'; b.onclick = () => { if (signedIn && !auth) location.reload(); else load(); };
+  const b = el('button', '', L.retry); b.type = 'button'; b.onclick = () => location.reload();
   box.append(el('span', '', L.oldData(fmt(shownAt, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))), b);
 }
 
@@ -776,14 +982,8 @@ function draw() {
   account(); freshness();
   if (!state) return;
   list.replaceChildren();
-  if (state === 'error') {
-    const p = el('p', 'card', L.error);
-    if (SHEET_URL) { const a = el('a', '', L.sheet); a.href = SHEET_URL; p.append(L.orOpen, a); }
-    p.append('.'); list.append(p);
-    return;
-  }
-  const items = API_URL ? state : demo();
-  if (!API_URL) list.append(el('p', 'sub', L.demo), el('br'));
+  if (state === 'error') { list.append(el('p', 'card', L.error)); return; }
+  const items = state;
   if (!items.length) {
     const c = el('section', 'card');
     c.append(el('h2', '', L.empty), el('p', 'sub', L.emptyHint));
@@ -792,31 +992,8 @@ function draw() {
   items.forEach(t => list.append(card(t)));
 }
 
-async function load() {
-  if (signedIn && (!auth || busy)) return; // вход ещё проверяется или запрос уже идёт
-  if (Array.isArray(state)) { stale = true; failed = false; render(); }
-  if (signedIn) {
-    if (!await act('account', 'me')) {
-      failed = true;
-      if (problem && problem.code === 'auth') { session = null; forget(); } // вход больше не действует
-      else if (session) problem = null; // об этом скажет строка над списком
-      render();
-    }
-    if (session || Array.isArray(state)) return;
-  }
-  try {
-    if (API_URL) {
-      const res = await fetch(API_URL + '?name=' + encodeURIComponent(input.value.trim()));
-      const data = await res.json();
-      if (!data.ok) throw new Error('api');
-      if (session) return; // пока ждали, пришли данные участника
-      state = data.trainings; webSignup = data.signup;
-      if (signedIn) stale = failed = false; else remember('', { trainings: state, signup: webSignup });
-    } else state = [];
-  } catch (e) { if (session) return; if (Array.isArray(state)) failed = true; else state = 'error'; }
-  render();
-}
 document.getElementById('month').onclick = () => { location.hash = 'month'; };
+document.getElementById('bell').onclick = document.getElementById('news').onclick = () => { location.hash = 'messages'; };
 document.getElementById('profile').onclick = () => { location.hash = 'profile'; };
 addEventListener('hashchange', () => { problem = null; render(); scrollTo(0, 0); const b = document.getElementById('back'); if (b) b.focus({ preventScroll: true }); });
 document.getElementById('lang').addEventListener('click', e => {
@@ -824,22 +1001,22 @@ document.getElementById('lang').addEventListener('click', e => {
   if (!b) return;
   lang = b.dataset.lang; L = TEXT[lang];
   try { localStorage.setItem('lang', lang); } catch (e) {}
+  if (me) contact();
   render();
 });
-document.getElementById('form').addEventListener('submit', e => {
-  e.preventDefault();
-  try { localStorage.setItem('name', input.value.trim()); } catch (e) {}
-  load();
-});
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+addEventListener('offline', () => { if (state) { stale = failed = true; later(); } });
+addEventListener('online', build);
+// Прошедшие тренировки уходят с экрана, когда к странице возвращаются
+document.addEventListener('visibilitychange', () => { if (!document.hidden && navigator.onLine) build(); });
 recall();
 render();
-load();
-if (FIREBASE && API_URL) startAuth().catch(e => {
+start().catch(e => {
   console.error(e); authFailed = true;
-  if (session) { failed = true; render(); return; } // прошлые данные остаются, но без изменений записи
+  if (state) { stale = failed = true; } else state = 'error';
   render();
 });
+// База молчит: возможно, нет связи. Прошлые данные остаются, но без изменений записи
+setTimeout(() => { if (stale || !state) { failed = true; if (!state) state = 'error'; later(); } }, 12000);
 </script>
 </body>
 </html>
